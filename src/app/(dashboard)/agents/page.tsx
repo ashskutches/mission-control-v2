@@ -3,6 +3,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { AgentCRUD } from "@/components/AgentCRUD";
+import { AllRoutines } from "@/components/AllRoutines";
 
 import {
   LayoutDashboard, Users, Bot,
@@ -56,6 +57,7 @@ const TABS = [
   { id: "overview", label: "Overview",  icon: LayoutDashboard },
   { id: "leads",    label: "Leads",     icon: Users },
   { id: "agents",   label: "Agents",    icon: Bot },
+  { id: "routines", label: "Routines",  icon: Clock },
 ] as const;
 type TabId = typeof TABS[number]["id"];
 
@@ -267,7 +269,8 @@ export default function AgentsPage() {
         setMetrics({ ...m, totalRuns, totalCost });
       }
       if (routinesRes.status === "fulfilled") {
-        setRoutineCount(Array.isArray(routinesRes.value) ? routinesRes.value.length : 0);
+        // Count enabled routines only; this tile used to count every row, paused included.
+        setRoutineCount(Array.isArray(routinesRes.value) ? routinesRes.value.filter((r: { enabled?: boolean }) => r.enabled).length : 0);
       }
     } finally {
       setLoading(false);
@@ -310,6 +313,7 @@ export default function AgentsPage() {
           {tab === "overview" && <OverviewTab agents={agents} metrics={metricsWithRoutines} />}
           {tab === "leads"    && <LeadsTab agents={agents} allAgents={agents} />}
           {tab === "agents"   && <AgentCRUD hideLeads />}
+          {tab === "routines" && <AllRoutines />}
         </motion.div>
       </AnimatePresence>
     </div>
