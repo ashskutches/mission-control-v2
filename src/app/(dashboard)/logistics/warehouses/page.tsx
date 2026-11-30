@@ -262,8 +262,8 @@ export default function LogisticsWarehouses() {
               subtitle="These SKUs have units we own and none of them at a warehouse that ships, so Shopify's aggregate reads 'in stock' and nothing can actually be sent."
               accent="#f43f5e"
             >
-              {phantoms.map(r => (
-                <div key={r.sku} style={{ fontSize: 12, color: "#cbd5e1", marginBottom: 4 }}>
+              {phantoms.map((r, i) => (
+                <div key={`${r.sku}-${r.title}-${i}`} style={{ fontSize: 12, color: "#cbd5e1", marginBottom: 4 }}>
                   <code style={{ color: "#f1f5f9" }}>{r.sku}</code> — {r.totalAvailable} units at{" "}
                   {r.locations.filter(l => l.available > 0).map(l => `${l.location} (${l.available})`).join(", ")}
                 </div>
@@ -286,8 +286,10 @@ export default function LogisticsWarehouses() {
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.slice(0, 300).map(r => (
-                    <tr key={r.sku || r.product}>
+                  {rows.slice(0, 300).map((r, i) => (
+                    // SKU is not unique in this store (variants share one, some have
+                    // none), and a repeated key made React drop rows from the table.
+                    <tr key={`${r.sku || r.product}-${r.title}-${i}`}>
                       <td style={{ ...td, whiteSpace: "nowrap" }}>
                         <code style={{ color: "#f1f5f9" }}>{r.sku || "—"}</code>
                       </td>
