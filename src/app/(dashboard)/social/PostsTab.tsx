@@ -666,6 +666,15 @@ function ImagePicker({ post, me, toast, selectedId, selectedUrl, onPick, reloadK
     const pending = items.some((c) => c.status === "pending");
     useVisibleInterval(load, 6000, pending);
 
+    // Images started by "Draft post" belong to this post. When the first one is
+    // ready and nothing is picked yet, use it, matching what the server does, so
+    // the editor never shows "Pick an image" for an image that already exists.
+    useEffect(() => {
+        if (selectedUrl) return;
+        const mine = items.find((c) => c.post_id === post.id && c.status === "ready" && c.url);
+        if (mine) onPick(mine);
+    }, [items, selectedUrl, post.id, onPick]);
+
     const make = async () => {
         if (!post.idea_id) return;
         setMaking(true);

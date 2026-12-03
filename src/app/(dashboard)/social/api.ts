@@ -224,7 +224,7 @@ export const getPosts = (o: { status?: PostStatus[]; limit?: number } = {}) =>
     req<{ posts: Post[] }>(`${S}/posts${qs({ status: o.status?.join(","), limit: o.limit })}`);
 
 export const draftFromIdea = (ideaId: string, b: { platforms?: string[]; note?: string; created_by?: string }) =>
-    post<{ post: Post }>(`${S}/ideas/${ideaId}/draft`, b);
+    post<{ post: Post; creatives?: Creative[] }>(`${S}/ideas/${ideaId}/draft`, b);
 
 export type PostEdit = Partial<Pick<Post,
     "caption" | "hashtags" | "platforms" | "alt_text" | "first_comment" | "schedule_at" | "creative_id" | "image_url">>;

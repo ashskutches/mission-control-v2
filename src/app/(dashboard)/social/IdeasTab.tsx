@@ -100,7 +100,7 @@ export default function IdeasTab({
                 created_by: me,
             });
             setIdeas((list) => list.map((i) => (i.id === idea.id ? { ...i, post_count: (i.post_count ?? 0) + 1 } : i)));
-            toast("Draft ready", "Opening it in Posts so you can edit.");
+            toast("Draft ready", "Images are being made too. The first one is added to the post automatically.");
             onOpenPost(post);
         } catch (e) {
             toast("Couldn't write a draft", api.errMsg(e), true);
