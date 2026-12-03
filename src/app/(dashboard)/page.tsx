@@ -3,7 +3,9 @@
  * Command Center — /
  *
  * The primary interface between the human owner and the entire agent system,
- * organised as tabs. Overview is the agent-system view: revenue strip, department
+ * organised as tabs. At a glance is the owner's scorecard (every area scored against
+ * history and industry benchmarks; components/OwnerScorecard.tsx) and the default
+ * for admins. Overview is the agent-system view: revenue strip, department
  * health, pending actions, wins feed, Master Bot chat. Profitability is the P&L.
  *
  * Tabs are deep-linkable via ?tab=<id>. See the note on CommandCenterPage for why
@@ -19,7 +21,8 @@ import {
 import { MarkdownMessage } from "@/components/MarkdownMessage";
 import CostAlerts from "@/components/CostAlerts";
 import ProfitDashboard from "@/components/ProfitDashboard";
-import { LayoutDashboard, PiggyBank } from "lucide-react";
+import OwnerScorecard from "@/components/OwnerScorecard";
+import { Gauge, LayoutDashboard, PiggyBank } from "lucide-react";
 import { ADMIN_CC_TABS, canAccess } from "@/app/lib/access";
 import { CORE_SPACES, type Space } from "@/app/lib/spaces";
 import { useRole } from "@/app/lib/useRole";
@@ -322,15 +325,17 @@ function MasterBotChat({ masterAgentId }: { masterAgentId: string | null }) {
 
 // ── Tab shell ─────────────────────────────────────────────────────────────────
 const CC_TABS = [
+  { id: "glance",        label: "At a glance",   icon: Gauge,           color: "#f0ede8" },
   { id: "overview",      label: "Overview",      icon: LayoutDashboard, color: "var(--accent-orange)" },
   { id: "profitability", label: "Profitability", icon: PiggyBank,       color: "#22c55e" },
 ] as const;
 
 type CcTab = typeof CC_TABS[number]["id"];
 
-const readTab = (): CcTab => {
+/** The tab named in the URL, or null for "whatever this person's default is". */
+const readTab = (): CcTab | null => {
   const t = new URLSearchParams(window.location.search).get("tab");
-  return CC_TABS.some(x => x.id === t) ? t as CcTab : "overview";
+  return CC_TABS.some(x => x.id === t) ? t as CcTab : null;
 };
 
 /**
@@ -347,7 +352,7 @@ const readTab = (): CcTab => {
  * covered by the popstate listener.
  */
 export default function CommandCenterPage() {
-  const [tab, setTab] = useState<CcTab>("overview");
+  const [tab, setTab] = useState<CcTab | null>(null);
 
   // Profitability is admin-only. The middleware gates /profitability but cannot see
   // "?tab=profitability", so the tab is filtered by role here and `shownTab` falls
@@ -359,7 +364,10 @@ export default function CommandCenterPage() {
     () => CC_TABS.filter(t => isAdmin || !(ADMIN_CC_TABS as readonly string[]).includes(t.id)),
     [isAdmin],
   );
-  const shownTab: CcTab = visibleTabs.some(t => t.id === tab) ? tab : "overview";
+  // Admins open on At a glance; everyone else on Overview (the scorecard carries
+  // revenue, so it is admin-only like the P&L — see ADMIN_CC_TABS).
+  const defaultTab: CcTab = isAdmin ? "glance" : "overview";
+  const shownTab: CcTab = tab && visibleTabs.some(t => t.id === tab) ? tab : defaultTab;
 
   useEffect(() => {
     setTab(readTab());
@@ -371,7 +379,7 @@ export default function CommandCenterPage() {
   const switchTab = (t: CcTab) => {
     setTab(t);
     const url = new URL(window.location.href);
-    if (t === "overview") url.searchParams.delete("tab");
+    if (t === defaultTab) url.searchParams.delete("tab");
     else url.searchParams.set("tab", t);
     // The Profit dashboard's own dashboard/costs sub-tab belongs to the tab being
     // left, so it does not travel with the switch.
@@ -407,8 +415,8 @@ export default function CommandCenterPage() {
       </div>
       )}
 
-      {shownTab === "overview"
-        ? <OverviewTab />
+      {shownTab === "glance" ? <OwnerScorecard />
+        : shownTab === "overview" ? <OverviewTab />
         : <ProfitDashboard subTabParam="sub" showHeading={false} />}
     </div>
   );

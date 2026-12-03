@@ -171,7 +171,7 @@ export function landingFor(tier: Tier): string {
  * the same component /profitability uses. The route gate cannot see a query string,
  * so that tab is hidden client-side by tier instead — see (dashboard)/page.tsx.
  */
-export const ADMIN_CC_TABS = ["profitability"] as const;
+export const ADMIN_CC_TABS = ["glance", "profitability"] as const;
 
 /**
  * Overview widgets a guest must not be shown: revenue, AOV, forecast, spend.
