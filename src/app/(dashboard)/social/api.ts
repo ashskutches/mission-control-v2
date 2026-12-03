@@ -14,6 +14,8 @@
  * so there is nothing to drift.
  */
 
+import type { Aspect, CropAspect, CropFocus } from "./aspect";
+
 const PROXY_URL = "/api/bot";
 
 // ── Row shapes ──────────────────────────────────────────────────────────────
@@ -113,7 +115,7 @@ export interface Post {
     // Joined by GET /posts
     idea_title?: string | null;
     /** Spec says "joined creative url"; accepted as an object or a bare url. */
-    creative?: { id?: string; url?: string | null } | string | null;
+    creative?: { id?: string; url?: string | null; aspect?: string | null } | string | null;
 }
 
 export type CreativeStatus = "pending" | "ready" | "favorite" | "rejected" | "failed";
@@ -256,8 +258,8 @@ export const rejectTask = (taskId: string, reason: string) =>
 
 // ── Creative ────────────────────────────────────────────────────────────────
 
-export type Aspect = "1:1" | "9:16" | "16:9";
-export const ASPECTS: Aspect[] = ["1:1", "9:16", "16:9"];
+export type { Aspect, CropAspect, CropFocus } from "./aspect";
+export { ASPECTS, CROP_ASPECTS } from "./aspect";
 
 export const getCreatives = (o: { idea_id?: string; post_id?: string; status?: CreativeStatus[]; limit?: number } = {}) =>
     req<{ creatives: Creative[] }>(`${S}/creatives${qs({
@@ -270,6 +272,10 @@ export const makeCreatives = (ideaId: string, b: {
 
 export const updateCreative = (id: string, status: "favorite" | "ready" | "rejected") =>
     patch<{ creative: Creative }>(`${S}/creatives/${id}`, { status });
+
+/** Crop a finished image to another shape. Makes a NEW image; the original stays. */
+export const cropCreative = (id: string, b: { aspect: CropAspect; focus?: CropFocus; created_by?: string }) =>
+    post<{ creative: Creative }>(`${S}/creatives/${id}/crop`, b);
 
 // ── Small helpers shared by the tabs ────────────────────────────────────────
 

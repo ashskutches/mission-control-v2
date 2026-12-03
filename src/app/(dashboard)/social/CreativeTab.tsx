@@ -2,19 +2,19 @@
 
 /**
  * Creative: product-accurate images made from an idea's visual brief, grouped
- * by idea. Favorite the good ones, reject the rest, download, or put one
- * straight into a post. Images take a minute or two, so pending tiles poll
+ * by idea. Favorite the good ones, reject the rest, download, crop to another
+ * shape (4:5 for the Instagram feed), or put one straight into a post. Images take a minute or two, so pending tiles poll
  * every 6 seconds until they settle.
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
-    Image as ImageIcon, Heart, Download, Trash2, PenLine, Sparkles, Loader, AlertTriangle, RefreshCw, ChevronDown,
+    Image as ImageIcon, Heart, Download, Trash2, PenLine, Sparkles, Loader, AlertTriangle, RefreshCw, ChevronDown, Crop,
 } from "lucide-react";
 import * as api from "./api";
 import type { PostsState } from "./PostsTab";
-import { aspectLabel } from "./IdeasTab";
+import { CROP_ASPECTS, CROP_FOCUSES, aspectChipLabel, aspectLabel, cssRatio, defaultMakeAspect, type CropAspect, type CropFocus } from "./aspect";
 import {
     Btn, CARD, Callout, Chip, Empty, INPUT, LABEL, Loading, MONO, Modal, TONE, relTime, useVisibleInterval, type ToastFn,
 } from "./ui";
@@ -90,6 +90,24 @@ export default function CreativeTab({
         }
     };
 
+    const crop = async (c: api.Creative, aspect: CropAspect, focus: CropFocus) => {
+        setBusy((b) => ({ ...b, [`crop:${c.id}`]: true }));
+        try {
+            const { creative } = await api.cropCreative(c.id, { aspect, focus, created_by: me });
+            setCreatives((list) => {
+                const i = list.findIndex((x) => x.id === c.id);
+                const next = list.filter((x) => x.id !== creative.id);
+                next.splice(i < 0 ? 0 : i, 0, creative);
+                return next;
+            });
+            toast(`Cropped to ${aspect}`, "The new image sits next to the original, which is unchanged.");
+        } catch (e) {
+            toast("Couldn't crop this image", api.errMsg(e), true);
+        } finally {
+            setBusy((b) => ({ ...b, [`crop:${c.id}`]: false }));
+        }
+    };
+
     const attachToPost = async (c: api.Creative) => {
         if (!c.idea_id) return;
         setBusy((b) => ({ ...b, [c.id]: true }));
@@ -146,7 +164,8 @@ export default function CreativeTab({
                             <AnimatePresence initial={false}>
                                 {items.map((c) => (
                                     <motion.div key={c.id} layout initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.95 }}>
-                                        <Tile c={c} busy={Boolean(busy[c.id])}
+                                        <Tile c={c} busy={Boolean(busy[c.id])} cropping={Boolean(busy[`crop:${c.id}`])}
+                                            onCrop={(aspect, focus) => void crop(c, aspect, focus)}
                                             onFavorite={() => void setStatus(c, c.status === "favorite" ? "ready" : "favorite")}
                                             onReject={() => void setStatus(c, "rejected")}
                                             onUse={() => void attachToPost(c)} />
@@ -216,11 +235,13 @@ function GroupHeader({ idea, count, onMore }: { idea: api.Idea | undefined; coun
     );
 }
 
-function Tile({ c, busy, onFavorite, onReject, onUse }: {
-    c: api.Creative; busy: boolean; onFavorite: () => void; onReject: () => void; onUse: () => void;
+function Tile({ c, busy, cropping, onFavorite, onReject, onUse, onCrop }: {
+    c: api.Creative; busy: boolean; cropping: boolean; onFavorite: () => void; onReject: () => void; onUse: () => void;
+    onCrop: (aspect: CropAspect, focus: CropFocus) => void;
 }) {
-    const ratio = c.aspect === "9:16" ? "9 / 16" : c.aspect === "16:9" ? "16 / 9" : "1 / 1";
+    const ratio = cssRatio(c.aspect);
     const fav = c.status === "favorite";
+    const done = (c.status === "ready" || c.status === "favorite") && Boolean(c.url);
 
     return (
         <div style={{
@@ -255,6 +276,12 @@ function Tile({ c, busy, onFavorite, onReject, onUse }: {
                         <Heart size={15} fill={fav ? "currentColor" : "none"} />
                     </button>
                 )}
+                {c.aspect && (
+                    <span title={aspectLabel(c.aspect)} style={{
+                        position: "absolute", left: 8, bottom: 8, fontSize: 10.5, fontWeight: 700, fontFamily: MONO,
+                        padding: "2px 7px", borderRadius: 20, background: "rgba(0,0,0,.6)", color: "#fff", pointerEvents: "none",
+                    }}>{c.aspect}</span>
+                )}
                 {c.post_id && (
                     <span style={{
                         position: "absolute", left: 8, top: 8, fontSize: 10, fontWeight: 700, letterSpacing: "0.05em", textTransform: "uppercase",
@@ -284,6 +311,67 @@ function Tile({ c, busy, onFavorite, onReject, onUse }: {
                     }}><Trash2 size={13} /></button>
                 )}
             </div>
+            {done && <CropControls current={c.aspect} busy={cropping} onCrop={onCrop} />}
+        </div>
+    );
+}
+
+/**
+ * "Crop to 4:5" in one click, plus a small menu for 1:1 or 9:16 and which part
+ * of a tall image to keep. A crop is a new image; the original stays.
+ */
+function CropControls({ current, busy, onCrop }: {
+    current: string | null; busy: boolean; onCrop: (aspect: CropAspect, focus: CropFocus) => void;
+}) {
+    const [open, setOpen] = useState(false);
+    const options = CROP_ASPECTS.filter((a) => a !== current);
+    const [aspect, setAspect] = useState<CropAspect>(options[0] ?? "4:5");
+    const [focus, setFocus] = useState<CropFocus>("center");
+    if (!options.length) return null;
+    const quick = current !== "4:5";
+
+    return (
+        <div style={{ padding: "0 8px 8px" }}>
+            <div style={{ display: "flex", gap: 4, alignItems: "center" }}>
+                {quick && (
+                    <Btn small icon={Crop} busy={busy} onClick={() => onCrop("4:5", "center")} title="Make a 4:5 copy for the Instagram feed">
+                        Crop to 4:5
+                    </Btn>
+                )}
+                <Btn small kind="subtle" aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}
+                     icon={quick ? undefined : Crop} title="More crop options">
+                    {quick ? "More" : "Crop"}
+                    <ChevronDown size={12} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform .15s" }} />
+                </Btn>
+            </div>
+            <AnimatePresence initial={false}>
+                {open && (
+                    <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} style={{ overflow: "hidden" }}>
+                        <div style={{ marginTop: 8, padding: 10, borderRadius: 10, background: "rgba(0,0,0,.25)", display: "grid", gap: 8 }}>
+                            <div>
+                                <span style={LABEL}>Shape</span>
+                                <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                                    {options.map((a) => <Chip key={a} on={aspect === a} onClick={() => setAspect(a)}>{a}</Chip>)}
+                                </div>
+                            </div>
+                            <div>
+                                <span style={LABEL}>Keep</span>
+                                <div style={{ display: "flex", gap: 5, flexWrap: "wrap" }}>
+                                    {CROP_FOCUSES.map((f) => <Chip key={f.id} on={focus === f.id} onClick={() => setFocus(f.id)}>{f.label}</Chip>)}
+                                </div>
+                                <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 5 }}>
+                                    Top and Bottom matter when a tall image is cut down. Sides are always trimmed evenly.
+                                </div>
+                            </div>
+                            <div>
+                                <Btn small kind="primary" icon={Crop} busy={busy} onClick={() => { onCrop(aspect, focus); setOpen(false); }}>
+                                    Crop to {aspect}
+                                </Btn>
+                            </div>
+                        </div>
+                    </motion.div>
+                )}
+            </AnimatePresence>
         </div>
     );
 }
@@ -292,7 +380,7 @@ function MoreModal({ idea, onClose, onMake }: {
     idea: api.Idea | null; onClose: () => void;
     onMake: (b: { count: number; aspect?: api.Aspect; note?: string }) => Promise<void>;
 }) {
-    const initialAspect = idea && (api.ASPECTS as string[]).includes(idea.aspect) ? (idea.aspect as api.Aspect) : "1:1";
+    const initialAspect = idea ? defaultMakeAspect(idea) : "4:5";
     const [note, setNote] = useState("");
     const [count, setCount] = useState(2);
     const [aspect, setAspect] = useState<api.Aspect>(initialAspect);
@@ -321,7 +409,7 @@ function MoreModal({ idea, onClose, onMake }: {
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                         {api.ASPECTS.map((a) => (
                             <Chip key={a} on={aspect === a} onClick={() => setAspect(a)}>
-                                {a === "1:1" ? "Square" : a === "9:16" ? "Tall" : "Wide"}
+                                {aspectChipLabel(a)}
                             </Chip>
                         ))}
                     </div>

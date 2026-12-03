@@ -16,6 +16,7 @@ import {
     ExternalLink, RotateCcw, AlertTriangle, RefreshCw, Play, MessageSquare, Clock,
 } from "lucide-react";
 import * as api from "./api";
+import { aspectChipLabel, aspectLabel, defaultMakeAspect } from "./aspect";
 import type { ResearchState } from "./StatusStrip";
 import {
     Btn, CARD, Callout, Chip, Empty, INPUT, LABEL, Loading, MONO, Modal, Pill, TONE,
@@ -107,10 +108,9 @@ export default function IdeasTab({
         }
     };
 
-    const images = async (idea: api.Idea) => {
+    const images = async (idea: api.Idea, aspect: api.Aspect) => {
         setBusy((b) => ({ ...b, [idea.id]: "images" }));
         try {
-            const aspect = (api.ASPECTS as string[]).includes(idea.aspect) ? (idea.aspect as api.Aspect) : undefined;
             const { creatives } = await api.makeCreatives(idea.id, { count: 2, aspect, created_by: me });
             setIdeas((list) => list.map((i) => (i.id === idea.id ? { ...i, creative_count: (i.creative_count ?? 0) + (creatives?.length ?? 2) } : i)));
             toast("Making images", "They usually take a minute or two. Opening Creative.");
@@ -186,7 +186,7 @@ export default function IdeasTab({
                                     idea={idea} rank={filter === "new" || filter === "saved" ? i + 1 : undefined}
                                     busy={busy[idea.id]}
                                     onDraft={() => void draft(idea)}
-                                    onImages={() => void images(idea)}
+                                    onImages={(aspect) => void images(idea, aspect)}
                                     onSave={() => void setStatus(idea, { status: idea.status === "saved" ? "new" : "saved" },
                                         idea.status === "saved" ? "Moved back to New" : "Saved for later")}
                                     onDismiss={() => setDismissing(idea)}
@@ -219,11 +219,12 @@ function IdeaCard({
     idea, rank, busy, onDraft, onImages, onSave, onDismiss, onRestore, onFeedback,
 }: {
     idea: api.Idea; rank?: number; busy?: "draft" | "images";
-    onDraft: () => void; onImages: () => void; onSave: () => void; onDismiss: () => void;
+    onDraft: () => void; onImages: (aspect: api.Aspect) => void; onSave: () => void; onDismiss: () => void;
     onRestore: () => void; onFeedback: (f: string) => Promise<void>;
 }) {
     const [why, setWhy] = useState(false);
     const [brief, setBrief] = useState(false);
+    const [shape, setShape] = useState<api.Aspect>(() => defaultMakeAspect(idea));
     const pTone = PRIORITY_TONE[idea.priority] ?? "idle";
     const stripe = idea.status === "dismissed" ? "rgba(255,255,255,.12)" : TONE[pTone].fg;
     const warnings = [...(idea.lint?.blocking ?? []), ...(idea.lint?.warnings ?? [])];
@@ -331,9 +332,22 @@ function IdeaCard({
                         <Btn kind="primary" icon={PenLine} busy={busy === "draft"} disabled={Boolean(busy)} onClick={onDraft}>
                             {busy === "draft" ? "Writing a draft" : "Draft post"}
                         </Btn>
-                        <Btn icon={ImageIcon} busy={busy === "images"} disabled={Boolean(busy)} onClick={onImages}>
-                            Make images
-                        </Btn>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 0 }}>
+                            <Btn icon={ImageIcon} busy={busy === "images"} disabled={Boolean(busy)} onClick={() => onImages(shape)}
+                                style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}>
+                                Make images
+                            </Btn>
+                            <select aria-label="Image shape" title="Image shape" value={shape} disabled={Boolean(busy)}
+                                onChange={(e) => setShape(e.target.value as api.Aspect)}
+                                style={{
+                                    appearance: "auto", fontFamily: "inherit", fontSize: 12, fontWeight: 600, colorScheme: "dark",
+                                    height: 33, padding: "0 8px", borderRadius: "0 8px 8px 0", cursor: "pointer",
+                                    background: "rgba(255,255,255,.04)", color: "var(--text-secondary)",
+                                    border: "1px solid rgba(255,255,255,.09)", borderLeft: 0,
+                                }}>
+                                {api.ASPECTS.map((a) => <option key={a} value={a}>{aspectChipLabel(a)}</option>)}
+                            </select>
+                        </span>
                     </>
                 )}
                 {!closed && (
@@ -464,9 +478,3 @@ function hostOf(url: string) {
     try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return url; }
 }
 
-export function aspectLabel(a: string | null | undefined) {
-    if (a === "1:1") return "Square (1:1)";
-    if (a === "9:16") return "Tall (9:16), for stories and TikTok";
-    if (a === "16:9") return "Wide (16:9)";
-    return a ?? "";
-}

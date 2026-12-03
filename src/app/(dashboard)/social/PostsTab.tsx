@@ -17,10 +17,11 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
     PenLine, Send, Undo2, Trash2, Save, Wand2, Check, X, Image as ImageIcon, Heart, Loader,
-    CalendarClock, AlertTriangle, RefreshCw, CheckCircle2, XCircle, Clock, Plus, ShieldCheck, Inbox,
+    CalendarClock, AlertTriangle, RefreshCw, CheckCircle2, XCircle, Clock, Plus, ShieldCheck, Inbox, Crop,
 } from "lucide-react";
 import * as api from "./api";
 import { lintCopy, composedText } from "./lint";
+import { describeSize, instagramShapeHint } from "./aspect";
 import {
     Btn, CARD, Callout, Chip, Empty, INPUT, LABEL, Loading, MONO, Modal, Pill, SECT, TONE,
     PLATFORMS, fmtDateTime, fromLocalInput, platformLabel, relTime, toLocalInput, useVisibleInterval,
@@ -248,6 +249,24 @@ const formOf = (p: api.Post): Form => ({
     image_url: api.postImage(p),
 });
 
+/**
+ * The real pixel size of an image, once it has loaded. Null until then, or when
+ * it cannot load. The preview uses it for its frame and the editor for the
+ * Instagram shape hint, so neither has to trust a stored label.
+ */
+function useImageSize(url: string | null): { width: number; height: number } | null {
+    const [size, setSize] = useState<{ url: string; width: number; height: number } | null>(null);
+    useEffect(() => {
+        if (!url) return;
+        let live = true;
+        const img = new Image();
+        img.onload = () => { if (live && img.naturalWidth && img.naturalHeight) setSize({ url, width: img.naturalWidth, height: img.naturalHeight }); };
+        img.src = url;
+        return () => { live = false; };
+    }, [url]);
+    return size && size.url === url ? { width: size.width, height: size.height } : null;
+}
+
 function diffForm(a: Form, b: Form): api.PostEdit {
     const out: api.PostEdit = {};
     if (a.caption !== b.caption) out.caption = b.caption;
@@ -273,6 +292,10 @@ function DraftEditor({ post, me, toast, onChange, onDeleted }: {
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [submitErr, setSubmitErr] = useState<string | null>(null);
     const [tagDraft, setTagDraft] = useState("");
+    const [cropping, setCropping] = useState(false);
+    const [pickerKey, setPickerKey] = useState(0);
+    const imageSize = useImageSize(form.image_url);
+    const shapeHint = instagramShapeHint(form.platforms, imageSize);
 
     const edits = useMemo(() => diffForm(base, form), [base, form]);
     const dirty = Object.keys(edits).length > 0;
@@ -311,6 +334,21 @@ function DraftEditor({ post, me, toast, onChange, onDeleted }: {
             warnings: [...a.warnings, ...b.warnings.map((m) => `First comment: ${m}`)],
         };
     }, [composed, form.platforms, form.first_comment]);
+
+    const cropTo45 = async () => {
+        if (!form.creative_id) return;
+        setCropping(true);
+        try {
+            const { creative } = await api.cropCreative(form.creative_id, { aspect: "4:5", created_by: me });
+            setForm((f) => ({ ...f, creative_id: creative.id, image_url: creative.url }));
+            setPickerKey((k) => k + 1);
+            toast("Cropped to 4:5", "The cropped copy is picked for this post. Press Save to keep it.");
+        } catch (e) {
+            toast("Couldn't crop this image", api.errMsg(e), true);
+        } finally {
+            setCropping(false);
+        }
+    };
 
     const blockers: string[] = [];
     if (!form.caption.trim()) blockers.push("Write a caption.");
@@ -486,9 +524,21 @@ function DraftEditor({ post, me, toast, onChange, onDeleted }: {
                 </div>
 
                 {/* Image picker */}
-                <ImagePicker post={post} me={me} toast={toast}
+                <ImagePicker post={post} me={me} toast={toast} reloadKey={pickerKey} platforms={form.platforms}
                     selectedId={form.creative_id} selectedUrl={form.image_url}
                     onPick={(c) => setForm((f) => ({ ...f, creative_id: c.id, image_url: c.url }))} />
+
+                {shapeHint && imageSize && (
+                    <Callout tone="info" title="Instagram feed works best at 4:5; crop it?"
+                        action={form.creative_id
+                            ? <Btn small kind="primary" icon={Crop} busy={cropping} onClick={() => void cropTo45()}>Crop to 4:5</Btn>
+                            : undefined}>
+                        This image is {describeSize(imageSize.width, imageSize.height)}, so Instagram will trim it in the feed.
+                        {form.creative_id
+                            ? " A 4:5 copy fills more of the screen. Your original stays as it is."
+                            : " Pick one of the idea's images above to crop it here."}
+                    </Callout>
+                )}
 
                 {/* Actions */}
                 <div style={{ ...CARD, padding: "14px 18px" }}>
@@ -591,9 +641,9 @@ function RewriteModal({ open, onClose, onRewrite }: { open: boolean; onClose: ()
 
 // ── Image picker (the idea's images) ────────────────────────────────────────
 
-function ImagePicker({ post, me, toast, selectedId, selectedUrl, onPick }: {
+function ImagePicker({ post, me, toast, selectedId, selectedUrl, onPick, reloadKey, platforms }: {
     post: api.Post; me: string | undefined; toast: ToastFn;
-    selectedId: string | null; selectedUrl: string | null;
+    selectedId: string | null; selectedUrl: string | null; reloadKey: number; platforms: string[];
     onPick: (c: api.Creative) => void;
 }) {
     const [items, setItems] = useState<api.Creative[]>([]);
@@ -612,7 +662,7 @@ function ImagePicker({ post, me, toast, selectedId, selectedUrl, onPick }: {
         }
     }, [post.idea_id]);
 
-    useEffect(() => { void load(); }, [load]);
+    useEffect(() => { void load(); }, [load, reloadKey]);
     const pending = items.some((c) => c.status === "pending");
     useVisibleInterval(load, 6000, pending);
 
@@ -620,7 +670,9 @@ function ImagePicker({ post, me, toast, selectedId, selectedUrl, onPick }: {
         if (!post.idea_id) return;
         setMaking(true);
         try {
-            const { creatives } = await api.makeCreatives(post.idea_id, { count: 2, post_id: post.id, created_by: me });
+            // A post headed for Instagram gets the feed's 4:5; otherwise the idea's own shape.
+            const aspect = platforms.includes("instagram") ? "4:5" as const : undefined;
+            const { creatives } = await api.makeCreatives(post.idea_id, { count: 2, aspect, post_id: post.id, created_by: me });
             setItems((list) => [...(creatives ?? []), ...list]);
             toast("Making images", "They'll appear here in a minute or two.");
         } catch (e) {
@@ -666,6 +718,12 @@ function ImagePicker({ post, me, toast, selectedId, selectedUrl, onPick }: {
                                     // eslint-disable-next-line @next/next/no-img-element
                                     <img src={c.url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
                                 )}
+                                {c.aspect && (
+                                    <span style={{
+                                        position: "absolute", bottom: 5, left: 5, fontSize: 9.5, fontWeight: 700, color: "#fff",
+                                        background: "rgba(0,0,0,.6)", borderRadius: 20, padding: "1px 6px",
+                                    }}>{c.aspect}</span>
+                                )}
                                 {c.status === "favorite" && (
                                     <span style={{ position: "absolute", top: 5, left: 5, color: "#f43f5e", background: "rgba(0,0,0,.55)", borderRadius: 20, padding: 3, display: "inline-flex" }}>
                                         <Heart size={11} fill="currentColor" />
@@ -694,6 +752,9 @@ function PhonePreview({ caption, hashtags, image, platforms, firstComment }: {
     const active = pv && platforms.includes(pv) ? pv : platforms[0] ?? "instagram";
     const tags = hashtags.map((t) => "#" + t.replace(/^#+/, "")).join(" ");
     const truncate = active === "tiktok" && caption.length > 150;
+    // The image's real shape once it loads; until then, the platform's usual frame.
+    const size = useImageSize(image);
+    const ratio = size ? `${size.width} / ${size.height}` : active === "tiktok" ? "9 / 16" : active === "instagram" ? "4 / 5" : "1 / 1";
 
     return (
         <div>
@@ -715,7 +776,7 @@ function PhonePreview({ caption, hashtags, image, platforms, firstComment }: {
                         </span>
                     </div>
                     <div style={{
-                        aspectRatio: active === "tiktok" ? "9 / 16" : active === "instagram" ? "4 / 5" : "1 / 1",
+                        aspectRatio: ratio,
                         background: "radial-gradient(circle at 32% 28%, rgba(233,141,32,.22), transparent 58%), #18181b",
                         display: "grid", placeItems: "center", overflow: "hidden",
                     }}>
