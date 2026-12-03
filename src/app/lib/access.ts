@@ -96,6 +96,13 @@ export const TEAMMATE_PATHS = [
     // capability gap is gone is a claim only the person who built or granted the
     // thing can make.
     "/agent-behavior",            // Agent Behaviour
+    // Social Studio. Opened when the mocks were replaced by the real Ideas /
+    // Posts / Creative tabs, because its daily user is the social media
+    // manager, a teammate. Publishing still needs a person to press Approve,
+    // and that approve is identity-stamped by the /api/bot proxy, so opening
+    // the page does not open an unattended publish path. Guests stay out: the
+    // proxy refuses their writes to admin/social (NOT_GUESTS).
+    "/social",                    // Social
     "/settings",                  // Settings
 ] as const;
 
@@ -118,9 +125,8 @@ export function isTeammatePath(pathname: string | undefined | null): boolean {
  * never disagree with the two lists above.
  *
  * Today that covers Sales (/sales), Profit (/profitability), Costs (/costs),
- * Insights (/pipeline), Social (/social), Brand (/brand), Team (/team),
- * Customer (/customer) and Roundtable (/roundtable) — plus anything added later
- * and not opted in.
+ * Brand (/brand), Team (/team), Customer (/customer) and Roundtable
+ * (/roundtable) — plus anything added later and not opted in.
  *
  * /sales is admin-only by the same deliberate choice /profitability was: it is the
  * revenue surface, and it absorbed the P&L as its Profit tab, so opening it to the
@@ -134,9 +140,10 @@ export function isTeammatePath(pathname: string | undefined | null): boolean {
  * experiment. Opening it to the team is one line in TEAMMATE_PATHS, worth doing
  * once the format has shown it produces something worth reading.
  *
- * Two of those are spaces (see lib/spaces.tsx). A space being admin-only is a real
- * choice, not an oversight: /social is still half mocks, and /brand carries brand
- * strategy. Opening either to the team is one line in TEAMMATE_PATHS.
+ * One of those is a space (see lib/spaces.tsx). A space being admin-only is a real
+ * choice, not an oversight: /brand carries brand strategy. Opening it to the team
+ * is one line in TEAMMATE_PATHS. (/social was the other, until Social Studio
+ * replaced its mocks and it was opened to the team.)
  */
 export function isAdminPath(pathname: string | undefined | null): boolean {
     if (!pathname) return false;

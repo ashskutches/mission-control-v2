@@ -1,0 +1,283 @@
+"use client";
+
+/**
+ * Social Studio: the only place this page talks to the server.
+ *
+ * Every call, reads included, goes through the session proxy at `/api/bot`
+ * (src/app/api/bot/[...path]/route.ts). That proxy is what adds the admin key,
+ * refuses guests on writes, and stamps WHO approved or rejected a post from the
+ * signed session. Approving a post is the real publish step, so it must never
+ * go straight at NEXT_PUBLIC_BOT_URL, where nobody would be recorded.
+ *
+ * Shapes are the rows gravity-claw's `/admin/social` returns (snake_case, as
+ * stored), per the Social Studio spec sections 1 and 2. No translation layer,
+ * so there is nothing to drift.
+ */
+
+const PROXY_URL = "/api/bot";
+
+// ── Row shapes ──────────────────────────────────────────────────────────────
+
+export interface LintSummary { blocking?: string[]; warnings?: string[] }
+
+export interface Source {
+    url: string;
+    title?: string | null;
+    published_at?: string | null;
+    platform?: string | null;
+}
+
+export type RunStatus = "running" | "done" | "no_new" | "failed";
+
+export interface Run {
+    id: string;
+    started_at: string;
+    finished_at: string | null;
+    trigger: "cron" | "manual" | string;
+    requested_by: string | null;
+    focus: string | null;
+    status: RunStatus;
+    ideas_added: number | null;
+    sources_checked: number | null;
+    summary: string | null;
+    limitations: string | null;
+    error: string | null;
+}
+
+export type IdeaStatus = "new" | "saved" | "used" | "dismissed";
+export type Priority = "CRITICAL" | "HIGH" | "MEDIUM";
+export type Classification = "current_trend" | "seasonal" | "evergreen" | "inspiration";
+
+export interface Idea {
+    id: string;
+    created_at: string;
+    updated_at: string;
+    run_id: string | null;
+    title: string;
+    classification: Classification | string;
+    observed: string;
+    fit: string;
+    sources: Source[];
+    research_date: string;
+    limitations: string | null;
+    window_ends: string | null;
+    platforms: string[];
+    format: string;
+    visual_brief: string;
+    aspect: string;
+    overlay_text: string | null;
+    copy_angle: string;
+    audience: string;
+    priority: Priority | string;
+    score: number;
+    rank_reason: string | null;
+    status: IdeaStatus;
+    dismissed_reason: string | null;
+    feedback: string | null;
+    lint: LintSummary | null;
+    // Computed by GET /ideas
+    post_count?: number;
+    creative_count?: number;
+    days_left?: number | null;
+}
+
+export type PostStatus = "draft" | "in_review" | "changes_requested" | "scheduled" | "published" | "failed";
+
+export interface Variant { caption: string; angle?: string | null }
+
+export interface Post {
+    id: string;
+    created_at: string;
+    updated_at: string;
+    idea_id: string | null;
+    status: PostStatus;
+    platforms: string[];
+    caption: string;
+    hashtags: string[];
+    alt_text: string | null;
+    first_comment: string | null;
+    variants: Variant[];
+    creative_id: string | null;
+    image_url: string | null;
+    media_type: string;
+    schedule_at: string | null;
+    approval_task_id: string | null;
+    upload_post_id: string | null;
+    publish_result: Record<string, unknown> | null;
+    review_note: string | null;
+    created_by: string | null;
+    submitted_by: string | null;
+    approved_by: string | null;
+    reviewed_at: string | null;
+    lint: LintSummary | null;
+    // Joined by GET /posts
+    idea_title?: string | null;
+    /** Spec says "joined creative url"; accepted as an object or a bare url. */
+    creative?: { id?: string; url?: string | null } | string | null;
+}
+
+export type CreativeStatus = "pending" | "ready" | "favorite" | "rejected" | "failed";
+
+export interface Creative {
+    id: string;
+    created_at: string;
+    idea_id: string | null;
+    post_id: string | null;
+    status: CreativeStatus;
+    url: string | null;
+    asset_id: string | null;
+    engine: string | null;
+    aspect: string | null;
+    prompt: string | null;
+    note: string | null;
+    error: string | null;
+    accuracy: Record<string, unknown> | null;
+    created_by: string | null;
+}
+
+export interface Readiness { ready: boolean; detail: string }
+
+export interface Status {
+    publishing: Readiness;
+    research: Readiness;
+    images: Readiness;
+    approver_agent: { id: string | null; detail: string };
+    schedule: string;
+    last_run: Run | null;
+    running: boolean;
+}
+
+// ── Transport ───────────────────────────────────────────────────────────────
+
+/** What an error response carries: `{ error }` from the bot, `{ error, detail }` from the proxy, plus extras like `run` or `lint`. */
+export type ErrorBody = { error?: string; detail?: string; [k: string]: unknown };
+
+export class ApiError extends Error {
+    constructor(message: string, public status: number, public body: ErrorBody | null = null) { super(message); }
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+    let res: Response;
+    try {
+        res = await fetch(`${PROXY_URL}${path}`, {
+            ...init,
+            cache: "no-store",
+            headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+        });
+    } catch {
+        throw new ApiError("Can't reach the server. Check your connection and try again.", 0);
+    }
+
+    const text = await res.text();
+    let body: unknown = null;
+    try { body = text ? JSON.parse(text) : null; } catch {
+        throw new ApiError(
+            res.ok ? "The server sent back something unexpected. It may be mid update; try again in a minute."
+                   : `The server had a problem (${res.status}).`,
+            res.status,
+        );
+    }
+    if (!res.ok) {
+        const err = (body && typeof body === "object" ? body : {}) as ErrorBody;
+        // The proxy answers { error, detail }; the bot answers { error }. Show
+        // the more useful of the two.
+        const msg = err.detail && err.error ? `${err.error}. ${err.detail}` : (err.error ?? `The server had a problem (${res.status}).`);
+        throw new ApiError(msg, res.status, err);
+    }
+    return body as T;
+}
+
+const qs = (o: Record<string, unknown>) => {
+    const p = new URLSearchParams();
+    Object.entries(o).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== "") p.set(k, String(v)); });
+    const s = p.toString();
+    return s ? `?${s}` : "";
+};
+
+const S = "/admin/social";
+const post = <T,>(path: string, body?: unknown) => req<T>(path, { method: "POST", body: JSON.stringify(body ?? {}) });
+const patch = <T,>(path: string, body?: unknown) => req<T>(path, { method: "PATCH", body: JSON.stringify(body ?? {}) });
+const del = <T,>(path: string) => req<T>(path, { method: "DELETE" });
+
+// ── Status & research ───────────────────────────────────────────────────────
+
+export const getStatus = () => req<Status>(`${S}/status`);
+export const getRuns = (limit = 10) => req<{ runs: Run[] }>(`${S}/research/runs${qs({ limit })}`);
+export const runResearch = (b: { focus?: string; requested_by?: string }) =>
+    post<{ run: Run }>(`${S}/research/run`, b);
+
+// ── Ideas ───────────────────────────────────────────────────────────────────
+
+export const ALL_IDEA_STATUSES: IdeaStatus[] = ["new", "saved", "used", "dismissed"];
+
+export const getIdeas = (o: { status?: IdeaStatus[]; limit?: number } = {}) =>
+    req<{ ideas: Idea[] }>(`${S}/ideas${qs({ status: o.status?.join(","), limit: o.limit })}`);
+
+export const updateIdea = (id: string, b: Partial<Pick<Idea, "status" | "priority" | "feedback" | "dismissed_reason">>) =>
+    patch<{ idea: Idea }>(`${S}/ideas/${id}`, b);
+
+// ── Posts ───────────────────────────────────────────────────────────────────
+
+export const getPosts = (o: { status?: PostStatus[]; limit?: number } = {}) =>
+    req<{ posts: Post[] }>(`${S}/posts${qs({ status: o.status?.join(","), limit: o.limit })}`);
+
+export const draftFromIdea = (ideaId: string, b: { platforms?: string[]; note?: string; created_by?: string }) =>
+    post<{ post: Post }>(`${S}/ideas/${ideaId}/draft`, b);
+
+export type PostEdit = Partial<Pick<Post,
+    "caption" | "hashtags" | "platforms" | "alt_text" | "first_comment" | "schedule_at" | "creative_id" | "image_url">>;
+
+export const updatePost = (id: string, b: PostEdit) => patch<{ post: Post }>(`${S}/posts/${id}`, b);
+export const rewritePost = (id: string, note: string) => post<{ post: Post }>(`${S}/posts/${id}/rewrite`, { note });
+export const submitPost = (id: string, submitted_by?: string) =>
+    post<{ post: Post }>(`${S}/posts/${id}/submit`, { submitted_by });
+export const syncPost = (id: string) => post<{ post: Post }>(`${S}/posts/${id}/sync`);
+export const withdrawPost = (id: string) => post<{ post: Post }>(`${S}/posts/${id}/withdraw`);
+export const deletePost = (id: string) => del<unknown>(`${S}/posts/${id}`);
+
+/**
+ * Approve through the existing, identity-stamped tasks endpoint. The proxy
+ * overwrites approved_by from the signed session, and refuses a password-only
+ * session, so no name is sent from here.
+ *
+ * `edited_input` may only change keys the queued payload already has
+ * (caption, hashtags, platforms, schedule_at...), and is sent only when the
+ * reviewer actually changed something.
+ */
+export const approveTask = (taskId: string, b: { note?: string; edited_input?: Record<string, unknown> }) =>
+    post<Record<string, unknown>>(`/admin/tasks/${taskId}/approve`, b);
+
+/**
+ * Send back. The spec names the field `reason`; gravity-claw's tasks route
+ * reads `note`. Both are sent, so the reason lands whichever is read.
+ */
+export const rejectTask = (taskId: string, reason: string) =>
+    post<Record<string, unknown>>(`/admin/tasks/${taskId}/reject`, { reason, note: reason });
+
+// ── Creative ────────────────────────────────────────────────────────────────
+
+export type Aspect = "1:1" | "9:16" | "16:9";
+export const ASPECTS: Aspect[] = ["1:1", "9:16", "16:9"];
+
+export const getCreatives = (o: { idea_id?: string; post_id?: string; status?: CreativeStatus[]; limit?: number } = {}) =>
+    req<{ creatives: Creative[] }>(`${S}/creatives${qs({
+        idea_id: o.idea_id, post_id: o.post_id, status: o.status?.join(","), limit: o.limit,
+    })}`);
+
+export const makeCreatives = (ideaId: string, b: {
+    count?: number; aspect?: Aspect; note?: string; post_id?: string; created_by?: string;
+}) => post<{ creatives: Creative[] }>(`${S}/ideas/${ideaId}/creatives`, b);
+
+export const updateCreative = (id: string, status: "favorite" | "ready" | "rejected") =>
+    patch<{ creative: Creative }>(`${S}/creatives/${id}`, { status });
+
+// ── Small helpers shared by the tabs ────────────────────────────────────────
+
+export const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The image to show for a post: its own url, else the joined creative's. */
+export function postImage(p: Post): string | null {
+    if (p.image_url) return p.image_url;
+    if (typeof p.creative === "string") return p.creative;
+    return p.creative?.url ?? null;
+}

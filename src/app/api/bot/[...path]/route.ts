@@ -146,6 +146,17 @@ const NOT_GUESTS: { pattern: RegExp; methods?: string[] }[] = [
     { pattern: /^admin\/tasks\/[^/]+\/(approve|reject)$/, methods: ["POST"] },
     // Ending an outreach conversation. Withdraws any draft still waiting on it.
     { pattern: /^admin\/outreach\/threads\/[^/]+\/close$/, methods: ["POST"] },
+    /**
+     * Social Studio: running research, drafting, editing, submitting and
+     * withdrawing posts, making and curating images.
+     *
+     * Teammate and not admin, because the person who does this every day is the
+     * social media manager, a teammate (/social is in TEAMMATE_PATHS). None of
+     * these publishes anything: submit only queues an approval, and the publish
+     * itself is the tasks approve above, which is identity-stamped. Reads stay
+     * open like every other GET; a guest has no /social page to read them from.
+     */
+    { pattern: /^admin\/social(\/|$)/, methods: ["POST", "PATCH", "PUT", "DELETE"] },
 ];
 
 /** The two board-wide ones above are owner-only despite living in that list. */
@@ -297,7 +308,9 @@ async function proxy(req: NextRequest, path: string[]) {
         return NextResponse.json(
             {
                 error: "Forbidden",
-                detail: "Changing an insight needs dashboard access. Ask Ash to add you to the team directory.",
+                detail: upstreamPath.startsWith("admin/social")
+                    ? "Social Studio needs dashboard access. Ask Ash to add you to the team directory."
+                    : "Changing an insight needs dashboard access. Ask Ash to add you to the team directory.",
             },
             { status: 403 },
         );
