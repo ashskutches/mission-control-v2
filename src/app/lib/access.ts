@@ -11,7 +11,7 @@
  *   - src/middleware.ts                     the actual gate
  *   - src/components/Sidebar                hides the nav entries
  *   - api/auth/discord/callback             where a sign-in lands
- *   - (dashboard)/page.tsx                  hides the Profitability tab of Command Center
+ *   - (dashboard)/dashboard/CommandCenter   hides the Command Center tabs a tier cannot open
  *
  * ## Both lower tiers are allowlists — this is default-deny
  *
@@ -58,7 +58,10 @@ export const GUEST_PATHS = [
  * instead — see landingFor().
  */
 export const TEAMMATE_PATHS = [
-    "/",                          // Command Center — the landing page for teammate+
+    "/",                          // Redirects (middleware): admin → /dashboard, teammate → /dashboard/overview
+    "/dashboard/overview",        // Command Center → Overview — the landing page for teammates.
+                                  // /dashboard (At a glance) and /dashboard/profitability stay
+                                  // admin-only by default-deny: both carry revenue.
     "/website",                   // Website
     "/marketing",                 // Marketing
     "/seo",                       // SEO
@@ -170,15 +173,18 @@ export function canAccess(tier: Tier, pathname: string): boolean {
  * to /no-access and makes a working sign-in look broken — that shipped once.
  */
 export function landingFor(tier: Tier): string {
-    return tier === "guest" ? "/content" : "/";
+    return tier === "guest" ? "/content" : tier === "teammate" ? "/dashboard/overview" : "/dashboard";
 }
 
 /**
- * Command Center renders the Profit dashboard as a tab at /?tab=profitability from
- * the same component /profitability uses. The route gate cannot see a query string,
- * so that tab is hidden client-side by tier instead — see (dashboard)/page.tsx.
+ * The Command Center's tabs before they were routes, as `/?tab=<id>`. Old links and
+ * bookmarks still carry them; middleware.ts redirects each to its route.
  */
-export const ADMIN_CC_TABS = ["glance", "profitability"] as const;
+export const LEGACY_CC_TABS: Record<string, string> = {
+    glance: "/dashboard",
+    overview: "/dashboard/overview",
+    profitability: "/dashboard/profitability",
+};
 
 /**
  * Overview widgets a guest must not be shown: revenue, AOV, forecast, spend.

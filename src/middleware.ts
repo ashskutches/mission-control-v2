@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { COOKIE_NAME, roleFromToken } from "@/app/lib/session";
-import { canAccess, isAdminPath, landingFor } from "@/app/lib/access";
+import { LEGACY_CC_TABS, canAccess, isAdminPath, landingFor } from "@/app/lib/access";
 
 /**
  * Three tiers on one cookie:
@@ -96,6 +96,17 @@ export async function middleware(req: NextRequest) {
     // reads /admin/agents) and lists the exceptions itself in ADMIN_ONLY. The session
     // requirement above still applies, and the proxy re-checks it rather than trusting
     // this matcher.
+    // The Command Center lives at /dashboard/*. The bare domain, and /dashboard for
+    // someone who can't open At a glance, go to that person's own landing tab rather
+    // than an error page; an old "/?tab=" link goes to the tab it named.
+    if (pathname === "/" || (pathname === "/dashboard" && !canAccess(role, "/dashboard"))) {
+        const legacy = pathname === "/" ? LEGACY_CC_TABS[req.nextUrl.searchParams.get("tab") ?? ""] : undefined;
+        const dest = new URL(legacy && canAccess(role, legacy) ? legacy : landingFor(role), req.url);
+        const sub = req.nextUrl.searchParams.get("sub");
+        if (sub && legacy) dest.searchParams.set("sub", sub);
+        return NextResponse.redirect(dest);
+    }
+
     const isBotProxy = pathname === "/api/bot" || pathname.startsWith("/api/bot/");
     if (isBotProxy || canAccess(role, pathname)) return NextResponse.next();
 
@@ -107,13 +118,6 @@ export async function middleware(req: NextRequest) {
             },
             { status: 403 },
         );
-    }
-
-    // "/" is teammate+, so a guest who opens the bare domain — a bookmark, or just
-    // typing the host — is not making a mistake worth an error page. Send them to
-    // their own landing page instead of /no-access.
-    if (pathname === "/") {
-        return NextResponse.redirect(new URL(landingFor(role), req.url));
     }
 
     // Signed in, just not high enough. Where we send them depends on what would

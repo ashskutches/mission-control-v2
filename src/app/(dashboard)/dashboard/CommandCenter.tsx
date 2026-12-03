@@ -1,6 +1,6 @@
 "use client";
 /**
- * Command Center — /
+ * Command Center — /dashboard, /dashboard/overview, /dashboard/profitability
  *
  * The primary interface between the human owner and the entire agent system,
  * organised as tabs. At a glance is the owner's scorecard (every area scored against
@@ -8,8 +8,8 @@
  * for admins. Overview is the agent-system view: revenue strip, department
  * health, pending actions, wins feed, Master Bot chat. Profitability is the P&L.
  *
- * Tabs are deep-linkable via ?tab=<id>. See the note on CommandCenterPage for why
- * the query is read on mount rather than through useSearchParams.
+ * Each tab is its own route (see the tab shell below); the page files under
+ * dashboard/ just pick which tab this component renders.
  */
 import React, { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { createClient } from "@supabase/supabase-js";
@@ -23,7 +23,8 @@ import CostAlerts from "@/components/CostAlerts";
 import ProfitDashboard from "@/components/ProfitDashboard";
 import OwnerScorecard from "@/components/OwnerScorecard";
 import { Gauge, LayoutDashboard, PiggyBank } from "lucide-react";
-import { ADMIN_CC_TABS, canAccess } from "@/app/lib/access";
+import { canAccess } from "@/app/lib/access";
+import Link from "next/link";
 import { CORE_SPACES, type Space } from "@/app/lib/spaces";
 import { useRole } from "@/app/lib/useRole";
 
@@ -324,99 +325,58 @@ function MasterBotChat({ masterAgentId }: { masterAgentId: string | null }) {
 }
 
 // ── Tab shell ─────────────────────────────────────────────────────────────────
-const CC_TABS = [
-  { id: "glance",        label: "At a glance",   icon: Gauge,           color: "#f0ede8" },
-  { id: "overview",      label: "Overview",      icon: LayoutDashboard, color: "var(--accent-orange)" },
-  { id: "profitability", label: "Profitability", icon: PiggyBank,       color: "#22c55e" },
+// Each tab is its own route, so a tab has a URL that survives reload, back/forward,
+// bookmarks and "open in new tab", and the middleware gates it like any page:
+//   /dashboard               At a glance   (admin)
+//   /dashboard/overview      Overview      (teammate+)
+//   /dashboard/profitability Profitability (admin)
+// "/", "/dashboard" for a non-admin and the old "/?tab=" links are redirected by
+// middleware.ts to the right one. The strip is plain links, filtered by the same
+// canAccess the middleware uses, so nobody is shown a tab that would bounce them.
+export const CC_TABS = [
+  { id: "glance",        href: "/dashboard",               label: "At a glance",   icon: Gauge,           color: "#f0ede8" },
+  { id: "overview",      href: "/dashboard/overview",      label: "Overview",      icon: LayoutDashboard, color: "var(--accent-orange)" },
+  { id: "profitability", href: "/dashboard/profitability", label: "Profitability", icon: PiggyBank,       color: "#22c55e" },
 ] as const;
 
-type CcTab = typeof CC_TABS[number]["id"];
+export type CcTab = typeof CC_TABS[number]["id"];
 
-/** The tab named in the URL, or null for "whatever this person's default is". */
-const readTab = (): CcTab | null => {
-  const t = new URLSearchParams(window.location.search).get("tab");
-  return CC_TABS.some(x => x.id === t) ? t as CcTab : null;
-};
-
-/**
- * Deliberately NOT useSearchParams.
- *
- * useSearchParams opts a statically-prerendered route into client-only rendering,
- * which turned the whole of `/` into a "Loading…" fallback in the server HTML —
- * measured, not assumed. Reading the query on mount keeps the Overview tab
- * server-rendered as before.
- *
- * A mount-only read is safe here because nothing inside the app pushes `?tab=`
- * without a full load: the sidebar's Profit item points at /profitability, a real
- * route. Reaching /?tab=profitability means a fresh page load, and back/forward is
- * covered by the popstate listener.
- */
-export default function CommandCenterPage() {
-  const [tab, setTab] = useState<CcTab | null>(null);
-
-  // Profitability is admin-only. The middleware gates /profitability but cannot see
-  // "?tab=profitability", so the tab is filtered by role here and `shownTab` falls
-  // back to Overview for anyone who deep-links it. Until useRole resolves we render
-  // as a viewer, so the P&L never flashes up while the role is still unknown.
+export default function CommandCenter({ tab }: { tab: CcTab }) {
+  // Until useRole resolves the strip renders as a teammate: admin tabs appear once
+  // the role is known, never flash up and vanish.
   const { role } = useRole();
-  const isAdmin = role === "admin";
-  const visibleTabs = useMemo(
-    () => CC_TABS.filter(t => isAdmin || !(ADMIN_CC_TABS as readonly string[]).includes(t.id)),
-    [isAdmin],
-  );
-  // Admins open on At a glance; everyone else on Overview (the scorecard carries
-  // revenue, so it is admin-only like the P&L — see ADMIN_CC_TABS).
-  const defaultTab: CcTab = isAdmin ? "glance" : "overview";
-  const shownTab: CcTab = tab && visibleTabs.some(t => t.id === tab) ? tab : defaultTab;
-
-  useEffect(() => {
-    setTab(readTab());
-    const onPop = () => setTab(readTab());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-
-  const switchTab = (t: CcTab) => {
-    setTab(t);
-    const url = new URL(window.location.href);
-    if (t === defaultTab) url.searchParams.delete("tab");
-    else url.searchParams.set("tab", t);
-    // The Profit dashboard's own dashboard/costs sub-tab belongs to the tab being
-    // left, so it does not travel with the switch.
-    url.searchParams.delete("sub");
-    window.history.pushState(null, "", url);
-  };
+  const visibleTabs = useMemo(() => CC_TABS.filter(t => canAccess(role ?? "teammate", t.href)), [role]);
 
   return (
     <div className="px-4 pb-8 pt-4" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-      {/* A one-item tab strip is just a mystery button — for viewers, Overview is
+      {/* A one-item tab strip is just a mystery button — for teammates, Overview is
           the whole page, so the strip is dropped rather than shown with one tab. */}
       {visibleTabs.length > 1 && (
-      <div style={{
+      <nav aria-label="Command Center" style={{
         display: "flex", alignItems: "center", gap: 4,
         background: "rgba(0,0,0,.25)", border: "1px solid rgba(255,255,255,.08)",
         borderRadius: 12, padding: 3, alignSelf: "flex-start",
       }}>
         {visibleTabs.map(t => {
           const Icon = t.icon;
-          const on = shownTab === t.id;
+          const on = tab === t.id;
           return (
-            <button key={t.id} onClick={() => switchTab(t.id)} aria-pressed={on} style={{
+            <Link key={t.id} href={t.href} aria-current={on ? "page" : undefined} style={{
               display: "flex", alignItems: "center", gap: 6,
               background: on ? "rgba(255,255,255,.06)" : "none",
-              border: 0, borderRadius: 9, padding: ".4rem .85rem", cursor: "pointer",
-              fontFamily: "inherit", fontSize: 12, fontWeight: on ? 800 : 600,
+              borderRadius: 9, padding: ".4rem .85rem",
+              fontSize: 12, fontWeight: on ? 800 : 600,
               color: on ? t.color : "#777", transition: "all .15s",
             }}>
               <Icon size={13} /> {t.label}
-            </button>
+            </Link>
           );
         })}
-      </div>
+      </nav>
       )}
 
-      {shownTab === "glance" ? <OwnerScorecard />
-        : shownTab === "overview" ? <OverviewTab />
+      {tab === "glance" ? <OwnerScorecard />
+        : tab === "overview" ? <OverviewTab />
         : <ProfitDashboard subTabParam="sub" showHeading={false} />}
     </div>
   );

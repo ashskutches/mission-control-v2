@@ -62,7 +62,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
 
   // Best-match active item — prefer longer href matches
   const activeId = (() => {
-    if (pathname === "/") return "overview";
+    if (pathname === "/" || pathname === "/dashboard" || pathname.startsWith("/dashboard/")) return "overview";
     const matches = navItems.filter((item: any) =>
       item.href && (pathname === item.href || pathname.startsWith(item.href + "/"))
     );

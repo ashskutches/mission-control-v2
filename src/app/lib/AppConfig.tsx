@@ -51,16 +51,17 @@ export const APP_CONFIG = {
         // this list is a page with no way to reach it.
 
         // ── Core (ungrouped) ───────────────────────────────────────────────────
-        // Command Center is tabbed — Overview and Profitability today, more to come.
-        // Deep-link a tab with /?tab=profitability.
-        { id: 'overview',      group: 'core', href: '/',                       icon: LayoutDashboard, label: 'Command Center'             },
+        // Command Center is tabbed, one route per tab: /dashboard (At a glance),
+        // /dashboard/overview, /dashboard/profitability. A teammate following this
+        // link is redirected to /dashboard/overview by middleware.ts.
+        { id: 'overview',      group: 'core', href: '/dashboard',              icon: LayoutDashboard, label: 'Command Center'             },
 
         // ── Commerce ───────────────────────────────────────────────────────────
         // Sales is the revenue surface and the successor to the standalone Profit
         // entry, which is gone from this list: the P&L is now /sales/profit, and
         // /profitability still renders the same component for the deep links already
         // out there (the Insights blocker banner points at /profitability?tab=costs,
-        // and Command Center renders it at /?tab=profitability). ADMIN-ONLY by
+        // and Command Center renders it at /dashboard/profitability). ADMIN-ONLY by
         // construction — lib/access.ts is default-deny and /sales is on neither
         // allowlist, exactly as /profitability was.
         { id: 'sales',         group: 'commerce', href: '/sales',              icon: ShoppingCart,    label: 'Sales',      color: '#22c55e' },

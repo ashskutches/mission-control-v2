@@ -5,7 +5,7 @@
  * It absorbed the standalone Profit page: the P&L is the last tab here rather than
  * a sibling in the sidebar. /profitability is still a live route (the blocker
  * banner under the Insights KPI strip deep-links `/profitability?tab=costs`, and
- * Command Center renders the same component at `/?tab=profitability`), it is just
+ * Command Center renders the same component at `/dashboard/profitability`), it is just
  * no longer somewhere the nav sends you.
  *
  * The split between the tabs is the split between two questions about one order
