@@ -18,6 +18,9 @@
  *   goes through the EXISTING `/admin/tasks/:id/approve|reject`, via the
  *   `/api/bot` proxy that stamps who approved. See PostsTab.tsx.
  * - **Creative**: images made from an idea's visual brief. See CreativeTab.tsx.
+ * - **Video**: cut YouTube videos and Shorts from the Drive footage library:
+ *   index, ideas, edit plans to approve, renders to Drive. Never publishes.
+ *   See VideoTab.tsx and gravity-claw docs/VIDEO.md.
  * - **Insights**: the same InsightsBoard every space renders.
  * - **Connections**: reads the LIVE registry at GET /admin/integrations.
  *
@@ -33,7 +36,7 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from "react";
 import {
-    Share2, RefreshCw, BarChart3, Link2, Loader, Lightbulb, PenLine, Image as ImageIcon, Sparkles,
+    Share2, RefreshCw, BarChart3, Link2, Loader, Lightbulb, PenLine, Image as ImageIcon, Sparkles, Film,
 } from "lucide-react";
 import InsightsBoard from "@/components/InsightsBoard";
 import { motion, AnimatePresence } from "framer-motion";
@@ -44,6 +47,7 @@ import StatusStrip, { useResearch } from "./StatusStrip";
 import IdeasTab from "./IdeasTab";
 import PostsTab, { usePosts } from "./PostsTab";
 import CreativeTab from "./CreativeTab";
+import VideoTab from "./VideoTab";
 import type { Post } from "./api";
 
 const BOT_URL = process.env.NEXT_PUBLIC_BOT_URL ?? "http://localhost:3001";
@@ -60,8 +64,8 @@ interface Integration {
 }
 
 type ArchKey = "agg" | "dir" | "hyb";
-type TabKey = "ideas" | "posts" | "creative" | "insights" | "conn" | "perf";
-const TAB_KEYS: TabKey[] = ["ideas", "posts", "creative", "insights", "conn", "perf"];
+type TabKey = "ideas" | "posts" | "creative" | "video" | "insights" | "conn" | "perf";
+const TAB_KEYS: TabKey[] = ["ideas", "posts", "creative", "video", "insights", "conn", "perf"];
 
 // ── The social feeds, and which half of the problem each one solves ──────────
 // A write credential and a read credential fail separately: a working Instagram
@@ -216,6 +220,7 @@ export default function SocialPage() {
         { k: "ideas",    label: "Ideas",       icon: Sparkles },
         { k: "posts",    label: "Posts",       icon: PenLine,   count: waiting || drafts || undefined, hot: waiting > 0 },
         { k: "creative", label: "Creative",    icon: ImageIcon },
+        { k: "video",    label: "Video",       icon: Film },
         { k: "insights", label: "Insights",    icon: Lightbulb },
         { k: "conn",     label: "Connections", icon: Link2,     count: feeds.length || undefined },
         { k: "perf",     label: "Performance", icon: BarChart3 },
@@ -309,6 +314,8 @@ export default function SocialPage() {
                             onOpenPost={openPost} onGoToIdeas={() => go("ideas")}
                         />
                     )}
+
+                    {tab === "video" && <VideoTab toast={toast} />}
 
                     {/* Real data: the same board every other space renders. */}
                     {tab === "insights" && (

@@ -259,6 +259,8 @@ const IDENTITY_STAMPED: { pattern: RegExp; fields: { id: string; name: string };
      * calling it went straight at NEXT_PUBLIC_BOT_URL — so the claim was not one
      * the data could support.
      */
+    // Video edit plans: who approved or sent back a plan before it may render.
+    { pattern: /^admin\/social\/video\/plans\/[^/]+\/(approve|reject)$/, fields: { id: "actor_id", name: "actor_name" }, optional: true },
     { pattern: /^admin\/tasks\/[^/]+\/approve$/, fields: { id: "approved_by_id", name: "approved_by" } },
     // Rejecting one. The reason is posted into the insight's conversation as a
     // `redirect`, so it is signed for the same reason a thread message is.

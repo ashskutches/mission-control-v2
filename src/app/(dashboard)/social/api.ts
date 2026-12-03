@@ -287,3 +287,71 @@ export function postImage(p: Post): string | null {
     if (typeof p.creative === "string") return p.creative;
     return p.creative?.url ?? null;
 }
+
+// ── Video (Social Studio Video, gravity-claw /admin/social/video) ───────────
+
+const V = "/admin/social/video";
+
+export interface VideoRun {
+    id: string; started_at: string; finished_at: string | null; mode: "sample" | "backfill";
+    budget_cents: number; spent_cents: number; files_done: number; files_failed: number;
+    seconds_done: number; status: string; stop_reason: string | null; error: string | null;
+}
+export interface VideoStatus {
+    library: Record<string, number> & { total: number; hours_indexed: number; cost_cents: number };
+    segments: number; embedded: number; cost_per_hour_cents: number | null;
+    price: { inPerM: number; outPerM: number }; max_run_cents: number;
+    runs: VideoRun[]; active_run: string | null;
+    render: { ffmpeg: boolean; active: string | null }; publishing: string;
+}
+export interface VideoSegmentHit {
+    id: string; start_s: number; end_s: number; description: string; transcript: string | null;
+    exercise: string | null; audience: string | null; quality: number | null; hook: boolean; score: number;
+    source: { file_id: string; file_name: string; orientation: string | null } | null;
+}
+export interface VideoIdea {
+    id: string; created_at: string; title: string; format: "short" | "long"; angle: string; why: string;
+    series: string | null; target_s: number | null;
+    signals: { kind: string; label: string; url?: string | null }[];
+    segment_ids: string[]; status: "new" | "planned" | "dismissed"; feedback: string | null;
+}
+export interface VideoClip {
+    segment_id: string; in_s: number; out_s: number; caption: string; note?: string;
+    file_id: string | null; file_name: string | null;
+    segment: { start_s: number; end_s: number; description: string; transcript: string | null; quality: number | null } | null;
+}
+export interface VideoEdl {
+    format: "short" | "long"; aspect: "9:16" | "16:9"; title: string; description: string; hook_text: string;
+    clips: Omit<VideoClip, "file_id" | "file_name" | "segment">[];
+    music: { mood: string; track: null }; voiceover: { script: string; enabled: false };
+    chapters: { at_s: number; label: string }[]; tags: string[]; related_video: string | null;
+}
+export interface VideoPlan {
+    id: string; created_at: string; idea_id: string | null; version: number; edl: VideoEdl;
+    status: "draft" | "approved" | "rejected" | "superseded"; feedback: string | null;
+    approved_by: string | null; approved_at: string | null;
+    render_status: string | null; render_error: string | null; render_file_id: string | null; render_url: string | null;
+    clips: VideoClip[]; duration_s: number; errors: string[]; warnings: string[];
+}
+
+export const videoStatus = () => req<VideoStatus>(`${V}/status`);
+export const videoIndex = (b: { mode: "sample" | "backfill"; budget_cents?: number; max_files?: number }) =>
+    post<VideoRun>(`${V}/index/run`, b);
+export const videoSearch = (q: string) => req<{ mode: string; hits: VideoSegmentHit[] }>(`${V}/search${qs({ q })}`);
+export const videoIdeas = () => req<VideoIdea[]>(`${V}/ideas`);
+export const videoGenerateIdeas = (b: { count?: number; focus?: string }) =>
+    post<{ ideas: VideoIdea[]; problems: string[] }>(`${V}/ideas/generate`, b);
+export const videoUpdateIdea = (id: string, b: { status?: string; feedback?: string }) => patch<VideoIdea>(`${V}/ideas/${id}`, b);
+export const videoPlanIdea = (id: string, note?: string) => post<{ plan: VideoPlan; warnings: string[] }>(`${V}/ideas/${id}/plan`, { note });
+export const videoPlans = (ideaId?: string) => req<VideoPlan[]>(`${V}/plans${qs({ idea_id: ideaId })}`);
+export const videoSavePlan = (id: string, edl: VideoEdl) => patch<VideoPlan>(`${V}/plans/${id}`, { edl });
+export const videoApprovePlan = (id: string) => post<VideoPlan>(`${V}/plans/${id}/approve`);
+export const videoRejectPlan = (id: string, feedback: string) => post<VideoPlan>(`${V}/plans/${id}/reject`, { feedback });
+export const videoRender = (id: string) => post<VideoPlan>(`${V}/plans/${id}/render`);
+export const videoWatchlist = () => req<{ handle: string; note: string | null }[]>(`${V}/watchlist`);
+export const videoAddWatch = (handle: string) => post<{ handle: string }[]>(`${V}/watchlist`, { handle });
+export const videoRemoveWatch = (handle: string) => del<unknown>(`${V}/watchlist/${encodeURIComponent(handle)}`);
+
+/** Streams a Drive video through the proxy (Range requests pass through), clipped with a media fragment. */
+export const driveVideoUrl = (fileId: string, from?: number, to?: number) =>
+    `${PROXY_URL}/admin/drive/video/${fileId}${from != null ? `#t=${from}${to != null ? `,${to}` : ""}` : ""}`;
