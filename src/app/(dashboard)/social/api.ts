@@ -46,7 +46,7 @@ export interface Run {
     error: string | null;
 }
 
-export type IdeaStatus = "new" | "saved" | "used" | "dismissed";
+export type IdeaStatus = "new" | "saved" | "used" | "dismissed" | "archived";
 export type Priority = "CRITICAL" | "HIGH" | "MEDIUM";
 export type Classification = "current_trend" | "seasonal" | "evergreen" | "inspiration";
 
@@ -210,7 +210,7 @@ export const runResearch = (b: { focus?: string; requested_by?: string }) =>
 
 // ── Ideas ───────────────────────────────────────────────────────────────────
 
-export const ALL_IDEA_STATUSES: IdeaStatus[] = ["new", "saved", "used", "dismissed"];
+export const ALL_IDEA_STATUSES: IdeaStatus[] = ["new", "saved", "used", "dismissed", "archived"];
 
 export const getIdeas = (o: { status?: IdeaStatus[]; limit?: number } = {}) =>
     req<{ ideas: Idea[] }>(`${S}/ideas${qs({ status: o.status?.join(","), limit: o.limit })}`);

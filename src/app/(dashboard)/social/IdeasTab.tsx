@@ -23,12 +23,13 @@ import {
     fmtDate, platformLabel, PUBLISHABLE, type Tone, type ToastFn,
 } from "./ui";
 
-type Filter = "new" | "saved" | "used" | "dismissed";
+type Filter = "new" | "saved" | "used" | "dismissed" | "archived";
 const FILTERS: { k: Filter; label: string }[] = [
     { k: "new", label: "New" },
     { k: "saved", label: "Saved" },
     { k: "used", label: "Used" },
     { k: "dismissed", label: "Dismissed" },
+    { k: "archived", label: "Old sheet" },
 ];
 
 const PRIORITY_TONE: Record<string, Tone> = { CRITICAL: "crit", HIGH: "warn", MEDIUM: "info" };
@@ -69,7 +70,7 @@ export default function IdeasTab({
     useEffect(() => { void load(); }, [load, refreshKey]);
 
     const counts = useMemo(() => {
-        const c: Record<Filter, number> = { new: 0, saved: 0, used: 0, dismissed: 0 };
+        const c: Record<Filter, number> = { new: 0, saved: 0, used: 0, dismissed: 0, archived: 0 };
         ideas.forEach((i) => { if (i.status in c) c[i.status as Filter]++; });
         return c;
     }, [ideas]);
@@ -167,10 +168,11 @@ export default function IdeasTab({
                         , and adds up to five ideas each time. You can also run it now.
                     </Empty>
                 ) : (
-                    <Empty icon={Lightbulb} title={`Nothing ${FILTERS.find((f) => f.k === filter)?.label.toLowerCase()} yet`}>
+                    <Empty icon={Lightbulb} title={filter === "archived" ? "Nothing from the old sheet" : `Nothing ${FILTERS.find((f) => f.k === filter)?.label.toLowerCase()} yet`}>
                         {filter === "saved" && "Press Save on an idea to keep it here for later."}
                         {filter === "used" && "Ideas move here once a post made from them is sent for approval."}
                         {filter === "dismissed" && "Ideas you dismiss land here, with the reason you gave."}
+                        {filter === "archived" && "Concepts imported from the old trend spreadsheet land here, with their images. Research avoids repeating them."}
                     </Empty>
                 )
             ) : (
@@ -235,7 +237,7 @@ function IdeaCard({
         <div style={{ ...CARD, borderLeft: `3px solid ${stripe}`, opacity: idea.status === "dismissed" ? 0.75 : 1 }}>
             {/* Meta row */}
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-                <ScoreBadge score={idea.score} rank={rank} />
+                {idea.status === "archived" ? <Pill tone="idle">From the old sheet</Pill> : <ScoreBadge score={idea.score} rank={rank} />}
                 <Pill tone={pTone}>{PRIORITY_LABEL[idea.priority] ?? idea.priority}</Pill>
                 <Pill tone="idle">{CLASS_LABEL[idea.classification] ?? idea.classification}</Pill>
                 {days !== null && days !== undefined && (
@@ -357,7 +359,7 @@ function IdeaCard({
                 )}
                 {idea.status === "dismissed" ? (
                     <Btn kind="subtle" icon={RotateCcw} onClick={onRestore}>Bring back</Btn>
-                ) : idea.status !== "used" && (
+                ) : idea.status !== "used" && idea.status !== "archived" && (
                     <Btn kind="subtle" icon={XCircle} onClick={onDismiss} style={{ marginLeft: "auto" }}>Dismiss</Btn>
                 )}
             </div>
