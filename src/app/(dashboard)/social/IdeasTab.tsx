@@ -14,6 +14,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import {
     Lightbulb, PenLine, Image as ImageIcon, Bookmark, BookmarkCheck, XCircle, ChevronDown,
     ExternalLink, RotateCcw, AlertTriangle, RefreshCw, Play, MessageSquare, Clock,
+    ChevronsDownUp, ChevronsUpDown, Search,
 } from "lucide-react";
 import * as api from "./api";
 import { aspectChipLabel, aspectLabel, defaultMakeAspect } from "./aspect";
@@ -30,6 +31,13 @@ const FILTERS: { k: Filter; label: string }[] = [
     { k: "used", label: "Used" },
     { k: "dismissed", label: "Dismissed" },
     { k: "archived", label: "Old sheet" },
+];
+
+type Sort = "best" | "soonest" | "newest";
+const SORTS: { k: Sort; label: string }[] = [
+    { k: "best", label: "Best first" },
+    { k: "soonest", label: "Ending soonest" },
+    { k: "newest", label: "Newest" },
 ];
 
 const PRIORITY_TONE: Record<string, Tone> = { CRITICAL: "crit", HIGH: "warn", MEDIUM: "info" };
@@ -54,6 +62,10 @@ export default function IdeasTab({
     const [filter, setFilter] = useState<Filter>("new");
     const [busy, setBusy] = useState<Record<string, "draft" | "images" | undefined>>({});
     const [dismissing, setDismissing] = useState<api.Idea | null>(null);
+    // Ideas start collapsed so a long list can be scanned; open ones stay open across filters.
+    const [open, setOpen] = useState<Set<string>>(() => new Set());
+    const [query, setQuery] = useState("");
+    const [sort, setSort] = useState<Sort>("best");
 
     const load = useCallback(async () => {
         setError(null);
@@ -75,7 +87,32 @@ export default function IdeasTab({
         return c;
     }, [ideas]);
 
-    const shown = useMemo(() => ideas.filter((i) => i.status === filter), [ideas, filter]);
+    // The server returns ideas best first, so rank is position within the status, before search or sort.
+    const inFilter = useMemo(() => ideas.filter((i) => i.status === filter), [ideas, filter]);
+    const rankOf = useMemo(() => new Map(inFilter.map((i, n) => [i.id, n + 1])), [inFilter]);
+
+    const shown = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        const list = q
+            ? inFilter.filter((i) => [i.title, i.copy_angle, i.audience, i.format, i.observed, i.platforms.join(" ")]
+                .join(" ").toLowerCase().includes(q))
+            : inFilter;
+        if (sort === "soonest") return [...list].sort((a, b) => ascNullsLast(a.days_left, b.days_left));
+        if (sort === "newest") return [...list].sort((a, b) => (b.research_date || b.created_at).localeCompare(a.research_date || a.created_at));
+        return list;
+    }, [inFilter, query, sort]);
+
+    const allOpen = shown.length > 0 && shown.every((i) => open.has(i.id));
+    const toggle = (id: string) => setOpen((s) => {
+        const next = new Set(s);
+        if (next.has(id)) next.delete(id); else next.add(id);
+        return next;
+    });
+    const toggleAll = () => setOpen((s) => {
+        const next = new Set(s);
+        shown.forEach((i) => (allOpen ? next.delete(i.id) : next.add(i.id)));
+        return next;
+    });
 
     /** Optimistic status change; rolls back if the server says no. */
     const setStatus = async (idea: api.Idea, b: Parameters<typeof api.updateIdea>[1], done: string) => {
@@ -142,12 +179,35 @@ export default function IdeasTab({
                         <span style={{ fontFamily: MONO, fontSize: 10, opacity: 0.75 }}>{counts[f.k]}</span>
                     </Chip>
                 ))}
-                <span style={{ marginLeft: "auto", fontSize: 11.5, color: "var(--text-muted)" }}>
-                    Best ideas first. The score weighs urgency, evidence and fit.
-                </span>
             </div>
 
-            {shown.length === 0 ? (
+            {inFilter.length > 0 && (
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 14 }}>
+                    <div style={{ position: "relative", flex: "1 1 200px", maxWidth: 340 }}>
+                        <Search size={13} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-muted)", pointerEvents: "none" }} />
+                        <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search ideas"
+                            aria-label="Search ideas" style={{ ...INPUT, padding: "7px 10px 7px 30px", fontSize: 12.5 }} />
+                    </div>
+                    <select aria-label="Sort ideas" value={sort} onChange={(e) => setSort(e.target.value as Sort)}
+                        title="Best first uses the rank score, which weighs urgency, evidence and fit."
+                        style={SELECT}>
+                        {SORTS.map((s) => <option key={s.k} value={s.k}>{s.label}</option>)}
+                    </select>
+                    <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--text-muted)" }}>
+                        {query ? `${shown.length} of ${inFilter.length}` : `${inFilter.length} idea${inFilter.length === 1 ? "" : "s"}`}
+                        {" · ↑ ↓ to move, Enter to open"}
+                    </span>
+                    <Btn small icon={allOpen ? ChevronsDownUp : ChevronsUpDown} disabled={!shown.length} onClick={toggleAll}>
+                        {allOpen ? "Collapse all" : "Expand all"}
+                    </Btn>
+                </div>
+            )}
+
+            {shown.length === 0 && query && inFilter.length > 0 ? (
+                <Empty icon={Search} title="No ideas match that search" action={<Btn onClick={() => setQuery("")}>Clear search</Btn>}>
+                    Nothing in {FILTERS.find((f) => f.k === filter)?.label} mentions &ldquo;{query.trim()}&rdquo;.
+                </Empty>
+            ) : shown.length === 0 ? (
                 filter === "new" ? (
                     <Empty
                         icon={Lightbulb}
@@ -176,16 +236,17 @@ export default function IdeasTab({
                     </Empty>
                 )
             ) : (
-                <div style={{ display: "grid", gap: 14 }}>
+                <div style={{ display: "grid", gap: 10 }}>
                     <AnimatePresence initial={false}>
-                        {shown.map((idea, i) => (
+                        {shown.map((idea) => (
                             <motion.div
-                                key={idea.id} layout
-                                initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0, marginBottom: -14 }}
+                                key={idea.id} layout="position"
+                                initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0, marginBottom: -10 }}
                                 transition={{ duration: 0.2 }}
                             >
                                 <IdeaCard
-                                    idea={idea} rank={filter === "new" || filter === "saved" ? i + 1 : undefined}
+                                    idea={idea} rank={filter === "new" || filter === "saved" ? rankOf.get(idea.id) : undefined}
+                                    open={open.has(idea.id)} onToggle={() => toggle(idea.id)}
                                     busy={busy[idea.id]}
                                     onDraft={() => void draft(idea)}
                                     onImages={(aspect) => void images(idea, aspect)}
@@ -218,9 +279,9 @@ export default function IdeasTab({
 // ── One idea ────────────────────────────────────────────────────────────────
 
 function IdeaCard({
-    idea, rank, busy, onDraft, onImages, onSave, onDismiss, onRestore, onFeedback,
+    idea, rank, open, onToggle, busy, onDraft, onImages, onSave, onDismiss, onRestore, onFeedback,
 }: {
-    idea: api.Idea; rank?: number; busy?: "draft" | "images";
+    idea: api.Idea; rank?: number; open: boolean; onToggle: () => void; busy?: "draft" | "images";
     onDraft: () => void; onImages: (aspect: api.Aspect) => void; onSave: () => void; onDismiss: () => void;
     onRestore: () => void; onFeedback: (f: string) => Promise<void>;
 }) {
@@ -233,139 +294,209 @@ function IdeaCard({
     const days = idea.days_left;
     const closed = idea.status === "used" || idea.status === "dismissed";
 
+    const counts = [idea.post_count ? `${idea.post_count} post${idea.post_count === 1 ? "" : "s"}` : null,
+        idea.creative_count ? `${idea.creative_count} image${idea.creative_count === 1 ? "" : "s"}` : null]
+        .filter(Boolean).join(" · ");
+
     return (
-        <div style={{ ...CARD, borderLeft: `3px solid ${stripe}`, opacity: idea.status === "dismissed" ? 0.75 : 1 }}>
-            {/* Meta row */}
-            <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
-                {idea.status === "archived" ? <Pill tone="idle">From the old sheet</Pill> : <ScoreBadge score={idea.score} rank={rank} />}
-                <Pill tone={pTone}>{PRIORITY_LABEL[idea.priority] ?? idea.priority}</Pill>
-                <Pill tone="idle">{CLASS_LABEL[idea.classification] ?? idea.classification}</Pill>
-                {days !== null && days !== undefined && (
-                    <span style={{
-                        display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 700,
-                        color: days <= 7 ? TONE.crit.fg : days <= 14 ? TONE.warn.fg : "var(--text-secondary)",
-                    }}>
-                        <Clock size={12} />
-                        {days < 0 ? "Moment has passed" : days === 0 ? "Last day" : `${days} day${days === 1 ? "" : "s"} left`}
-                    </span>
-                )}
-                {idea.status === "saved" && <Pill tone="ok">Saved</Pill>}
-                {idea.status === "used" && <Pill tone="info">Used</Pill>}
-                <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--text-muted)" }}>
-                    {[idea.post_count ? `${idea.post_count} post${idea.post_count === 1 ? "" : "s"}` : null,
-                      idea.creative_count ? `${idea.creative_count} image${idea.creative_count === 1 ? "" : "s"}` : null]
-                        .filter(Boolean).join(" · ")}
-                </span>
+        <div style={{ ...CARD, padding: 0, borderLeft: `3px solid ${stripe}`, opacity: idea.status === "dismissed" ? 0.75 : 1 }}>
+            {/* Header: everything needed to sort through ideas while collapsed. Click or Enter opens it. */}
+            <div
+                role="button" tabIndex={0} aria-expanded={open} data-idea-head=""
+                onClick={onToggle} onKeyDown={(e) => onHeadKey(e, open, onToggle)}
+                style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: open ? "16px 20px 4px 14px" : "13px 20px 13px 14px", cursor: "pointer", borderRadius: 14 }}
+            >
+                <motion.span animate={{ rotate: open ? 0 : -90 }} transition={{ duration: 0.15 }}
+                    style={{ display: "inline-flex", color: "var(--text-muted)", marginTop: 4, flexShrink: 0 }}>
+                    <ChevronDown size={16} />
+                </motion.span>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 8 }}>
+                        {idea.status === "archived" ? <Pill tone="idle">From the old sheet</Pill> : <ScoreBadge score={idea.score} rank={rank} />}
+                        <Pill tone={pTone}>{PRIORITY_LABEL[idea.priority] ?? idea.priority}</Pill>
+                        <Pill tone="idle">{CLASS_LABEL[idea.classification] ?? idea.classification}</Pill>
+                        {days !== null && days !== undefined && (
+                            <span style={{
+                                display: "inline-flex", alignItems: "center", gap: 5, fontSize: 11.5, fontWeight: 700,
+                                color: days <= 7 ? TONE.crit.fg : days <= 14 ? TONE.warn.fg : "var(--text-secondary)",
+                            }}>
+                                <Clock size={12} />
+                                {days < 0 ? "Moment has passed" : days === 0 ? "Last day" : `${days} day${days === 1 ? "" : "s"} left`}
+                            </span>
+                        )}
+                        {idea.status === "saved" && <Pill tone="ok">Saved</Pill>}
+                        {idea.status === "used" && <Pill tone="info">Used</Pill>}
+                        {!open && warnings.length > 0 && (
+                            <span title="Has wording to check" style={{ display: "inline-flex", color: TONE.warn.fg }}><AlertTriangle size={12} /></span>
+                        )}
+                        <span style={{ marginLeft: "auto", fontSize: 11, color: "var(--text-muted)" }}>{counts}</span>
+                    </div>
+
+                    <h3 style={{ fontSize: 15.5, fontWeight: 700, margin: 0, letterSpacing: "-0.01em" }}>{idea.title}</h3>
+
+                    {!open && (
+                        <>
+                            <div style={{ ...ONE_LINE, fontSize: 13, color: "var(--text-secondary)", marginTop: 4 }}>
+                                &ldquo;{idea.copy_angle}&rdquo;
+                            </div>
+                            <div style={{ ...ONE_LINE, fontSize: 11.5, color: "var(--text-muted)", marginTop: 4 }}>
+                                {[idea.platforms.length ? idea.platforms.map(platformLabel).join(", ") : "Any platform", idea.format, idea.audience]
+                                    .filter(Boolean).join(" · ")}
+                                {idea.status === "dismissed" && idea.dismissed_reason ? ` · Dismissed: ${idea.dismissed_reason}` : ""}
+                            </div>
+                        </>
+                    )}
+                </div>
             </div>
 
-            {idea.rank_reason && (
-                <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginBottom: 8 }}>{idea.rank_reason}</div>
-            )}
+            <AnimatePresence initial={false}>
+                {open && (
+                    <motion.div
+                        initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}
+                        transition={{ duration: 0.2 }} style={{ overflow: "hidden" }}
+                    >
+                        <div style={{ padding: "10px 20px 18px 40px" }}>
+                            {idea.rank_reason && (
+                                <div style={{ fontSize: 11.5, color: "var(--text-muted)", marginBottom: 10 }}>{idea.rank_reason}</div>
+                            )}
 
-            <h3 style={{ fontSize: 16, fontWeight: 700, margin: "0 0 10px", letterSpacing: "-0.01em" }}>{idea.title}</h3>
+                            <blockquote style={{
+                                margin: "0 0 12px", padding: "10px 14px", borderLeft: "3px solid var(--accent-orange)",
+                                background: "rgba(233,141,32,.06)", borderRadius: "0 10px 10px 0",
+                                fontSize: 18, lineHeight: 1.35, fontWeight: 600, color: "var(--text-primary)",
+                            }}>
+                                &ldquo;{idea.copy_angle}&rdquo;
+                            </blockquote>
 
-            <blockquote style={{
-                margin: "0 0 12px", padding: "10px 14px", borderLeft: "3px solid var(--accent-orange)",
-                background: "rgba(233,141,32,.06)", borderRadius: "0 10px 10px 0",
-                fontSize: 18, lineHeight: 1.35, fontWeight: 600, color: "var(--text-primary)",
-            }}>
-                &ldquo;{idea.copy_angle}&rdquo;
-            </blockquote>
+                            <div style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 12.5, color: "var(--text-secondary)", marginBottom: 12 }}>
+                                <span><Muted>For</Muted> {idea.audience}</span>
+                                <span><Muted>On</Muted> {idea.platforms.length ? idea.platforms.map(platformLabel).join(", ") : "Any platform"}</span>
+                                <span><Muted>As</Muted> {idea.format}</span>
+                            </div>
 
-            <div style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 12.5, color: "var(--text-secondary)", marginBottom: 12 }}>
-                <span><Muted>For</Muted> {idea.audience}</span>
-                <span><Muted>On</Muted> {idea.platforms.length ? idea.platforms.map(platformLabel).join(", ") : "Any platform"}</span>
-                <span><Muted>As</Muted> {idea.format}</span>
-            </div>
+                            {warnings.length > 0 && (
+                                <div style={{ display: "flex", gap: 7, alignItems: "flex-start", fontSize: 11.5, color: TONE.warn.fg, marginBottom: 12, opacity: 0.9 }}>
+                                    <AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 2 }} />
+                                    <span>Wording to check: {warnings.join(" ")}</span>
+                                </div>
+                            )}
 
-            {warnings.length > 0 && (
-                <div style={{ display: "flex", gap: 7, alignItems: "flex-start", fontSize: 11.5, color: TONE.warn.fg, marginBottom: 12, opacity: 0.9 }}>
-                    <AlertTriangle size={12} style={{ flexShrink: 0, marginTop: 2 }} />
-                    <span>Wording to check: {warnings.join(" ")}</span>
-                </div>
-            )}
+                            {idea.status === "dismissed" && idea.dismissed_reason && (
+                                <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 12 }}>
+                                    <Muted>Dismissed because</Muted> {idea.dismissed_reason}
+                                </div>
+                            )}
 
-            {idea.status === "dismissed" && idea.dismissed_reason && (
-                <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 12 }}>
-                    <Muted>Dismissed because</Muted> {idea.dismissed_reason}
-                </div>
-            )}
+                            {/* Collapsibles */}
+                            <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
+                                <Disclosure open={why} onToggle={() => setWhy(!why)} title="Why this, and the evidence">
+                                    <Detail k="What we saw">{idea.observed}</Detail>
+                                    <Detail k="Why it fits us">{idea.fit}</Detail>
+                                    <Detail k="Sources">
+                                        {idea.sources?.length ? (
+                                            <ul style={{ margin: 0, paddingLeft: 16, display: "grid", gap: 5 }}>
+                                                {idea.sources.map((s, i) => (
+                                                    <li key={s.url + i}>
+                                                        <a href={s.url} target="_blank" rel="noopener noreferrer"
+                                                           style={{ color: "#4a9eff", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                                                            {s.title || hostOf(s.url)} <ExternalLink size={11} />
+                                                        </a>
+                                                        <span style={{ color: "var(--text-muted)", fontSize: 11.5 }}>
+                                                            {" · "}{s.platform ? `${s.platform} · ` : ""}
+                                                            {s.published_at ? fmtDate(s.published_at) : "Publication date unavailable"}
+                                                        </span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        ) : <span style={{ color: "var(--text-muted)" }}>No sources recorded.</span>}
+                                    </Detail>
+                                    <Detail k="Researched">{fmtDate(idea.research_date)}</Detail>
+                                    {idea.window_ends && <Detail k="Relevant until">{fmtDate(idea.window_ends)}</Detail>}
+                                    {idea.limitations && <Detail k="Worth knowing">{idea.limitations}</Detail>}
+                                    <FeedbackBox initial={idea.feedback ?? ""} onSave={onFeedback} />
+                                </Disclosure>
 
-            {/* Collapsibles */}
-            <div style={{ display: "grid", gap: 8, marginBottom: 14 }}>
-                <Disclosure open={why} onToggle={() => setWhy(!why)} title="Why this, and the evidence">
-                    <Detail k="What we saw">{idea.observed}</Detail>
-                    <Detail k="Why it fits us">{idea.fit}</Detail>
-                    <Detail k="Sources">
-                        {idea.sources?.length ? (
-                            <ul style={{ margin: 0, paddingLeft: 16, display: "grid", gap: 5 }}>
-                                {idea.sources.map((s, i) => (
-                                    <li key={s.url + i}>
-                                        <a href={s.url} target="_blank" rel="noopener noreferrer"
-                                           style={{ color: "#4a9eff", textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 4 }}>
-                                            {s.title || hostOf(s.url)} <ExternalLink size={11} />
-                                        </a>
-                                        <span style={{ color: "var(--text-muted)", fontSize: 11.5 }}>
-                                            {" · "}{s.platform ? `${s.platform} · ` : ""}
-                                            {s.published_at ? fmtDate(s.published_at) : "Publication date unavailable"}
+                                <Disclosure open={brief} onToggle={() => setBrief(!brief)} title="Visual brief">
+                                    <Detail k="Brief"><span style={{ whiteSpace: "pre-wrap" }}>{idea.visual_brief}</span></Detail>
+                                    <Detail k="Shape">{aspectLabel(idea.aspect)}</Detail>
+                                    <Detail k="Text on image">{idea.overlay_text ? <>&ldquo;{idea.overlay_text}&rdquo;</> : "No text on the image"}</Detail>
+                                </Disclosure>
+                            </div>
+
+                            {/* Actions */}
+                            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                                {idea.status !== "dismissed" && (
+                                    <>
+                                        <Btn kind="primary" icon={PenLine} busy={busy === "draft"} disabled={Boolean(busy)} onClick={onDraft}>
+                                            {busy === "draft" ? "Writing a draft" : "Draft post"}
+                                        </Btn>
+                                        <span style={{ display: "inline-flex", alignItems: "center", gap: 0 }}>
+                                            <Btn icon={ImageIcon} busy={busy === "images"} disabled={Boolean(busy)} onClick={() => onImages(shape)}
+                                                style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}>
+                                                Make images
+                                            </Btn>
+                                            <select aria-label="Image shape" title="Image shape" value={shape} disabled={Boolean(busy)}
+                                                onChange={(e) => setShape(e.target.value as api.Aspect)}
+                                                style={{
+                                                    appearance: "auto", fontFamily: "inherit", fontSize: 12, fontWeight: 600, colorScheme: "dark",
+                                                    height: 33, padding: "0 8px", borderRadius: "0 8px 8px 0", cursor: "pointer",
+                                                    background: "rgba(255,255,255,.04)", color: "var(--text-secondary)",
+                                                    border: "1px solid rgba(255,255,255,.09)", borderLeft: 0,
+                                                }}>
+                                                {api.ASPECTS.map((a) => <option key={a} value={a}>{aspectChipLabel(a)}</option>)}
+                                            </select>
                                         </span>
-                                    </li>
-                                ))}
-                            </ul>
-                        ) : <span style={{ color: "var(--text-muted)" }}>No sources recorded.</span>}
-                    </Detail>
-                    <Detail k="Researched">{fmtDate(idea.research_date)}</Detail>
-                    {idea.window_ends && <Detail k="Relevant until">{fmtDate(idea.window_ends)}</Detail>}
-                    {idea.limitations && <Detail k="Worth knowing">{idea.limitations}</Detail>}
-                    <FeedbackBox initial={idea.feedback ?? ""} onSave={onFeedback} />
-                </Disclosure>
-
-                <Disclosure open={brief} onToggle={() => setBrief(!brief)} title="Visual brief">
-                    <Detail k="Brief"><span style={{ whiteSpace: "pre-wrap" }}>{idea.visual_brief}</span></Detail>
-                    <Detail k="Shape">{aspectLabel(idea.aspect)}</Detail>
-                    <Detail k="Text on image">{idea.overlay_text ? <>&ldquo;{idea.overlay_text}&rdquo;</> : "No text on the image"}</Detail>
-                </Disclosure>
-            </div>
-
-            {/* Actions */}
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                {idea.status !== "dismissed" && (
-                    <>
-                        <Btn kind="primary" icon={PenLine} busy={busy === "draft"} disabled={Boolean(busy)} onClick={onDraft}>
-                            {busy === "draft" ? "Writing a draft" : "Draft post"}
-                        </Btn>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: 0 }}>
-                            <Btn icon={ImageIcon} busy={busy === "images"} disabled={Boolean(busy)} onClick={() => onImages(shape)}
-                                style={{ borderTopRightRadius: 0, borderBottomRightRadius: 0 }}>
-                                Make images
-                            </Btn>
-                            <select aria-label="Image shape" title="Image shape" value={shape} disabled={Boolean(busy)}
-                                onChange={(e) => setShape(e.target.value as api.Aspect)}
-                                style={{
-                                    appearance: "auto", fontFamily: "inherit", fontSize: 12, fontWeight: 600, colorScheme: "dark",
-                                    height: 33, padding: "0 8px", borderRadius: "0 8px 8px 0", cursor: "pointer",
-                                    background: "rgba(255,255,255,.04)", color: "var(--text-secondary)",
-                                    border: "1px solid rgba(255,255,255,.09)", borderLeft: 0,
-                                }}>
-                                {api.ASPECTS.map((a) => <option key={a} value={a}>{aspectChipLabel(a)}</option>)}
-                            </select>
-                        </span>
-                    </>
+                                    </>
+                                )}
+                                {!closed && (
+                                    <Btn kind="subtle" icon={idea.status === "saved" ? BookmarkCheck : Bookmark} onClick={onSave}>
+                                        {idea.status === "saved" ? "Saved" : "Save"}
+                                    </Btn>
+                                )}
+                                {idea.status === "dismissed" ? (
+                                    <Btn kind="subtle" icon={RotateCcw} onClick={onRestore}>Bring back</Btn>
+                                ) : idea.status !== "used" && idea.status !== "archived" && (
+                                    <Btn kind="subtle" icon={XCircle} onClick={onDismiss} style={{ marginLeft: "auto" }}>Dismiss</Btn>
+                                )}
+                            </div>
+                        </div>
+                    </motion.div>
                 )}
-                {!closed && (
-                    <Btn kind="subtle" icon={idea.status === "saved" ? BookmarkCheck : Bookmark} onClick={onSave}>
-                        {idea.status === "saved" ? "Saved" : "Save"}
-                    </Btn>
-                )}
-                {idea.status === "dismissed" ? (
-                    <Btn kind="subtle" icon={RotateCcw} onClick={onRestore}>Bring back</Btn>
-                ) : idea.status !== "used" && idea.status !== "archived" && (
-                    <Btn kind="subtle" icon={XCircle} onClick={onDismiss} style={{ marginLeft: "auto" }}>Dismiss</Btn>
-                )}
-            </div>
+            </AnimatePresence>
         </div>
     );
 }
+
+/** Enter or Space opens and closes; ↑ ↓ move between ideas; → opens, ← closes. */
+function onHeadKey(e: React.KeyboardEvent<HTMLDivElement>, open: boolean, toggle: () => void) {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === "Enter" || e.key === " " || (e.key === "ArrowRight" && !open) || (e.key === "ArrowLeft" && open)) {
+        e.preventDefault();
+        toggle();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        const heads = Array.from(document.querySelectorAll<HTMLElement>("[data-idea-head]"));
+        const next = heads[heads.indexOf(e.currentTarget) + (e.key === "ArrowDown" ? 1 : -1)];
+        if (next) {
+            e.preventDefault();
+            next.focus();
+            next.scrollIntoView({ block: "nearest", behavior: "smooth" });
+        }
+    }
+}
+
+function ascNullsLast(a: number | null | undefined, b: number | null | undefined) {
+    if (a == null) return b == null ? 0 : 1;
+    if (b == null) return -1;
+    return a - b;
+}
+
+const ONE_LINE: React.CSSProperties = { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" };
+
+const SELECT: React.CSSProperties = {
+    appearance: "auto", fontFamily: "inherit", fontSize: 12, fontWeight: 600, colorScheme: "dark",
+    height: 33, padding: "0 8px", borderRadius: 8, cursor: "pointer",
+    background: "rgba(255,255,255,.04)", color: "var(--text-secondary)", border: "1px solid rgba(255,255,255,.09)",
+};
 
 function ScoreBadge({ score, rank }: { score: number; rank?: number }) {
     const s = Math.max(0, Math.min(100, Math.round(score ?? 0)));
