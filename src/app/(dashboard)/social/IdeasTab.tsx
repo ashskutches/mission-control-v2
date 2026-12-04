@@ -236,11 +236,11 @@ export default function IdeasTab({
                     </Empty>
                 )
             ) : (
-                <div style={{ display: "grid", gap: 10 }}>
+                <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 10 }}>
                     <AnimatePresence initial={false}>
                         {shown.map((idea) => (
                             <motion.div
-                                key={idea.id} layout="position"
+                                key={idea.id} layout="position" style={{ minWidth: 0 }}
                                 initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, height: 0, marginBottom: -10 }}
                                 transition={{ duration: 0.2 }}
                             >
