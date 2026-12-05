@@ -140,6 +140,15 @@ export default function ApprovalInterface() {
       return "Marked as handled elsewhere, with your account of how.";
     });
 
+  /** One click: the rep already sorted it out in Gmail or by phone. The
+      detailed "Already handled" form stays for when there's more to record. */
+  const onAlreadyResolved = () => run("resolved",
+    () => handledElsewhere(t.id, {
+      ...toPayload(emptyResolution(), { close: true }),
+      resolutionSummary: "Already resolved outside Mission Control.",
+    }),
+    () => { setMode("review"); return "Marked resolved. No email was sent."; });
+
   const onLogOnly = () => run("log",
     () => logActions(t.id, toPayload(res, { close: false })),
     () => { setRes(emptyResolution()); return "Recorded. The conversation is untouched."; });
@@ -385,6 +394,10 @@ export default function ApprovalInterface() {
                     <Btn color="#22c55e" onClick={() => setMode("closeout")}>
                       <CheckSquare size={13} /> Close out
                     </Btn>
+                    <Btn variant="outline" color="#22c55e" disabled={!!busy} onClick={onAlreadyResolved}
+                         title="Close it in one click. No email is sent">
+                      <CheckCircle2 size={13} /> {busy === "resolved" ? "Saving…" : "Already resolved"}
+                    </Btn>
                     <Btn variant="outline" color="#a78bfa" onClick={() => setMode("elsewhere")}>
                       <History size={13} /> Already handled
                     </Btn>
@@ -481,6 +494,10 @@ export default function ApprovalInterface() {
                       <RefreshCw size={13} /> {busy === "draft" ? "Regenerating…" : "Regenerate"}
                     </Btn>
                     <span style={{ flex: 1 }} />
+                    <Btn variant="outline" color="#22c55e" disabled={!!busy} onClick={onAlreadyResolved}
+                         title="Close it in one click. No email is sent">
+                      <CheckCircle2 size={13} /> {busy === "resolved" ? "Saving…" : "Already resolved"}
+                    </Btn>
                     <Btn variant="ghost" disabled={!!busy} onClick={() => setMode("elsewhere")}
                          title="Resolved outside Mission Control before you got here">
                       <History size={13} /> Already handled
